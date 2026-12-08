@@ -223,5 +223,6 @@ jobs:
             "$DMG" \
             "$SETUP" \
             SHA256SUMS.txt \
+            --repo "${GITHUB_REPOSITORY}" \
             --title "daX ${TAG_NAME}" \
             --notes-file release-notes.md
