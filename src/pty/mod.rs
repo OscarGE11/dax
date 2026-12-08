@@ -1,1 +1,334 @@
-//! PTY (ConPTY) session management — owned by Worker 1 (pty-shell).
+//! PTY (ConPTY) session management.
+
+use std::io::{ErrorKind, Read, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+
+use portable_pty::{native_pty_system, Child, MasterPty, PtySize};
+
+use crate::shell::build_launch_command;
+use crate::types::ShellProfile;
+
+/// Active PTY session backed by Windows ConPTY (via `portable-pty`).
+pub struct PtySession {
+    master: Option<Box<dyn MasterPty + Send>>,
+    writer: Option<Box<dyn Write + Send>>,
+    child: Option<Box<dyn Child + Send + Sync>>,
+    buffer: Arc<Mutex<Vec<u8>>>,
+    alive: Arc<AtomicBool>,
+    reader_thread: Option<JoinHandle<()>>,
+}
+
+impl PtySession {
+    /// Spawn a new shell inside a native PTY (Windows ConPTY) with a dedicated reader thread.
+    ///
+    /// `on_data` is invoked on every read chunk (and on EOF) so the UI can request an immediate
+    /// repaint without polling.
+    pub fn spawn(
+        profile: &ShellProfile,
+        cols: u16,
+        rows: u16,
+        cwd: Option<&Path>,
+        on_data: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, String> {
+        let pty_system = native_pty_system();
+        let size = PtySize {
+            rows: rows.max(1),
+            cols: cols.max(1),
+            pixel_width: 0,
+            pixel_height: 0,
+        };
+
+        let pair = pty_system
+            .openpty(size)
+            .map_err(|e| format!("Failed to open PTY: {e}"))?;
+
+        let cmd = build_launch_command(profile, cwd)?;
+        let child = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| format!("Failed to spawn '{}': {e}", profile.executable))?;
+
+        // Drop the slave side in the parent so EOF is observed promptly when the child exits.
+        drop(pair.slave);
+
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| format!("Failed to clone PTY reader: {e}"))?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|e| format!("Failed to acquire PTY writer: {e}"))?;
+
+        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let alive = Arc::new(AtomicBool::new(true));
+
+        let buf_clone = Arc::clone(&buffer);
+        let alive_clone = Arc::clone(&alive);
+
+        let reader_thread = thread::Builder::new()
+            .name(format!("dax-pty-reader-{}", profile.kind.short_label()))
+            .spawn(move || {
+                let mut chunk = [0u8; 8192];
+                loop {
+                    match reader.read(&mut chunk) {
+                        Ok(0) => {
+                            alive_clone.store(false, Ordering::SeqCst);
+                            on_data();
+                            break;
+                        }
+                        Ok(n) => {
+                            {
+                                let mut guard =
+                                    buf_clone.lock().unwrap_or_else(|e| e.into_inner());
+                                guard.extend_from_slice(&chunk[..n]);
+                            }
+                            on_data();
+                        }
+                        Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                        Err(_) => {
+                            alive_clone.store(false, Ordering::SeqCst);
+                            on_data();
+                            break;
+                        }
+                    }
+                }
+            })
+            .map_err(|e| format!("Failed to spawn PTY reader thread: {e}"))?;
+
+        Ok(Self {
+            master: Some(pair.master),
+            writer: Some(writer),
+            child: Some(child),
+            buffer,
+            alive,
+            reader_thread: Some(reader_thread),
+        })
+    }
+
+    /// Write raw bytes (e.g. keyboard input or pasted text) to the PTY.
+    pub fn write_bytes(&mut self, data: &[u8]) -> Result<(), String> {
+        if data.is_empty() {
+            return Ok(());
+        }
+        let writer = self
+            .writer
+            .as_mut()
+            .ok_or_else(|| "PTY session is closed".to_string())?;
+        writer
+            .write_all(data)
+            .map_err(|e| format!("Failed to write to PTY: {e}"))?;
+        writer
+            .flush()
+            .map_err(|e| format!("Failed to flush PTY: {e}"))?;
+        Ok(())
+    }
+
+    /// Non-blocking drain of all currently buffered PTY output bytes.
+    pub fn try_read_all(&self) -> Vec<u8> {
+        let mut guard = self.buffer.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *guard)
+    }
+
+    /// Resize the PTY viewport (columns x rows).
+    pub fn resize(&mut self, cols: u16, rows: u16) -> Result<(), String> {
+        let master = self
+            .master
+            .as_mut()
+            .ok_or_else(|| "PTY session is closed".to_string())?;
+        master
+            .resize(PtySize {
+                rows: rows.max(1),
+                cols: cols.max(1),
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| format!("Failed to resize PTY: {e}"))
+    }
+
+    /// Returns `true` while the PTY output stream is still open and the session has not been killed.
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
+
+    /// Cleanly terminate the child process and release ConPTY handles. Idempotent.
+    pub fn kill(&mut self) {
+        self.alive.store(false, Ordering::SeqCst);
+
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.try_wait();
+        }
+
+        // Drop writer and master while the reader thread is still draining so Windows ConPTY's
+        // ClosePseudoConsole cannot deadlock on an undrained output pipe.
+        drop(self.writer.take());
+        drop(self.master.take());
+
+        // Detach the reader thread; it will exit immediately once ConPTY closes the pipe.
+        let _ = self.reader_thread.take();
+    }
+}
+
+impl Drop for PtySession {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::discover_profiles;
+    use crate::types::ShellKind;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn pty_session_spawns_reads_writes_resizes_and_kills() {
+        let profiles = discover_profiles();
+        let cmd_profile = profiles
+            .into_iter()
+            .find(|p| p.kind == ShellKind::Cmd && p.available)
+            .expect("CMD should be available on Windows");
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = Arc::clone(&hits);
+
+        let mut session = PtySession::spawn(&cmd_profile, 100, 30, None, move || {
+            hits_clone.fetch_add(1, Ordering::SeqCst);
+        })
+        .expect("PtySession::spawn failed");
+
+        assert!(session.is_alive());
+        session.resize(120, 40).expect("resize failed");
+        session
+            .write_bytes(b"echo DAX_PTY_OK\r\n")
+            .expect("write_bytes failed");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut collected = String::new();
+        while Instant::now() < deadline {
+            let chunk = session.try_read_all();
+            if !chunk.is_empty() {
+                collected.push_str(&String::from_utf8_lossy(&chunk));
+                if collected.contains("9001;user=") && collected.contains("DAX_PTY_OK") {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        assert!(
+            hits.load(Ordering::SeqCst) > 0,
+            "on_data callback should have fired"
+        );
+        assert!(
+            collected.contains("9001;user="),
+            "Expected OSC 9001 prompt in output, got: {collected:?}"
+        );
+        assert!(
+            collected.contains("DAX_PTY_OK"),
+            "Expected echoed marker in output, got: {collected:?}"
+        );
+
+        session.kill();
+        assert!(!session.is_alive());
+    }
+
+    #[test]
+    fn pty_session_git_bash_emits_osc_9001() {
+        let profiles = discover_profiles();
+        let Some(bash_profile) = profiles
+            .into_iter()
+            .find(|p| p.kind == ShellKind::GitBash && p.available)
+        else {
+            return;
+        };
+
+        let mut session = PtySession::spawn(&bash_profile, 100, 30, None, || {})
+            .expect("GitBash PtySession::spawn failed");
+
+        session
+            .write_bytes(b"false\r\necho DAX_BASH_OK\r\n")
+            .expect("write_bytes failed");
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let mut collected = String::new();
+        while Instant::now() < deadline {
+            let chunk = session.try_read_all();
+            if !chunk.is_empty() {
+                collected.push_str(&String::from_utf8_lossy(&chunk));
+                if collected.contains("9001;user=")
+                    && collected.contains(";exit=1")
+                    && collected.contains("DAX_BASH_OK")
+                {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        assert!(
+            collected.contains("9001;user="),
+            "Expected Git Bash OSC 9001 prompt, got: {collected:?}"
+        );
+        assert!(
+            collected.contains(";exit=1"),
+            "Expected exit=1 after `false` in Git Bash, got: {collected:?}"
+        );
+        assert!(
+            collected.contains("DAX_BASH_OK"),
+            "Expected DAX_BASH_OK marker, got: {collected:?}"
+        );
+
+        session.kill();
+        assert!(!session.is_alive());
+    }
+
+    #[test]
+    fn pty_session_powershell_emits_osc_9001() {
+        let profiles = discover_profiles();
+        let Some(pwsh_profile) = profiles
+            .into_iter()
+            .find(|p| p.kind == ShellKind::PowerShell && p.available)
+        else {
+            return;
+        };
+
+        let mut session = PtySession::spawn(&pwsh_profile, 100, 30, None, || {})
+            .expect("PowerShell PtySession::spawn failed");
+
+        session
+            .write_bytes(b"Write-Output DAX_PWSH_OK\r\n")
+            .expect("write_bytes failed");
+
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut collected = String::new();
+        while Instant::now() < deadline {
+            let chunk = session.try_read_all();
+            if !chunk.is_empty() {
+                collected.push_str(&String::from_utf8_lossy(&chunk));
+                if collected.contains("9001;user=") && collected.contains("DAX_PWSH_OK") {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        assert!(
+            collected.contains("9001;user="),
+            "Expected PowerShell OSC 9001 prompt, got: {collected:?}"
+        );
+        assert!(
+            collected.contains("DAX_PWSH_OK"),
+            "Expected DAX_PWSH_OK marker, got: {collected:?}"
+        );
+
+        session.kill();
+        assert!(!session.is_alive());
+    }
+}

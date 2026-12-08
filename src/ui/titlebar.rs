@@ -1,0 +1,563 @@
+//! Custom borderless dark titlebar, tabs with vector shell badges, profile dropdown,
+//! window controls, and borderless edge-resize support.
+
+use eframe::egui::{
+    self, Align2, Area, Color32, CornerRadius, CursorIcon, FontId, Id, Order, Painter,
+    PointerButton, Pos2, Rect, ResizeDirection, Sense, Shape, Stroke, StrokeKind, Vec2,
+    ViewportCommand, pos2, vec2,
+};
+
+use crate::types::{ShellKind, ShellProfile, theme};
+use crate::ui::pills::color32;
+
+/// Fixed logical height of the integrated title/tab bar.
+pub const TITLEBAR_HEIGHT: f32 = 38.0;
+
+const WINDOW_CTRL_W: f32 = 46.0;
+const RESIZE_EDGE_PX: f32 = 5.0;
+const RESIZE_CORNER_PX: f32 = 9.0;
+
+/// Lightweight descriptor passed to the titlebar for each open tab.
+pub struct TabHeader<'a> {
+    pub id: u64,
+    pub kind: ShellKind,
+    pub title: &'a str,
+    pub active: bool,
+}
+
+/// Actions emitted by the titlebar in a single frame.
+#[derive(Debug, Default)]
+pub struct TitlebarActions {
+    pub activate_tab: Option<usize>,
+    pub close_tab: Option<usize>,
+    pub new_tab_default: bool,
+    pub new_tab_profile: Option<ShellProfile>,
+}
+
+/// Detect pointer hover/press along the outer edges of the borderless window and
+/// initiate native OS window resizing via `ViewportCommand::BeginResize`.
+///
+/// Returns `true` if a resize drag was started on this frame.
+pub fn handle_window_edge_resize(ctx: &egui::Context, is_maximized: bool) -> bool {
+    if is_maximized {
+        return false;
+    }
+
+    let screen = ctx.screen_rect();
+    let (pointer_pos, primary_pressed, any_down) = ctx.input(|i| {
+        (
+            i.pointer.hover_pos(),
+            i.pointer.primary_pressed(),
+            i.pointer.any_down(),
+        )
+    });
+
+    let Some(pos) = pointer_pos else {
+        return false;
+    };
+
+    // Do not hijack cursor while user is already dragging something inside the window.
+    if any_down && !primary_pressed {
+        return false;
+    }
+
+    let near_left = (pos.x - screen.left()).abs() <= RESIZE_EDGE_PX;
+    let near_right = (screen.right() - pos.x).abs() <= RESIZE_EDGE_PX;
+    let near_top = (pos.y - screen.top()).abs() <= RESIZE_EDGE_PX;
+    let near_bottom = (screen.bottom() - pos.y).abs() <= RESIZE_EDGE_PX;
+
+    let corner_left = (pos.x - screen.left()).abs() <= RESIZE_CORNER_PX;
+    let corner_right = (screen.right() - pos.x).abs() <= RESIZE_CORNER_PX;
+    let corner_top = (pos.y - screen.top()).abs() <= RESIZE_CORNER_PX;
+    let corner_bottom = (screen.bottom() - pos.y).abs() <= RESIZE_CORNER_PX;
+
+    let dir_and_cursor = if (near_left && corner_top) || (near_top && corner_left) {
+        Some((ResizeDirection::NorthWest, CursorIcon::ResizeNwSe))
+    } else if (near_right && corner_top) || (near_top && corner_right) {
+        Some((ResizeDirection::NorthEast, CursorIcon::ResizeNeSw))
+    } else if (near_left && corner_bottom) || (near_bottom && corner_left) {
+        Some((ResizeDirection::SouthWest, CursorIcon::ResizeNeSw))
+    } else if (near_right && corner_bottom) || (near_bottom && corner_right) {
+        Some((ResizeDirection::SouthEast, CursorIcon::ResizeNwSe))
+    } else if near_left {
+        Some((ResizeDirection::West, CursorIcon::ResizeHorizontal))
+    } else if near_right {
+        Some((ResizeDirection::East, CursorIcon::ResizeHorizontal))
+    } else if near_top {
+        Some((ResizeDirection::North, CursorIcon::ResizeVertical))
+    } else if near_bottom {
+        Some((ResizeDirection::South, CursorIcon::ResizeVertical))
+    } else {
+        None
+    };
+
+    if let Some((dir, icon)) = dir_and_cursor {
+        ctx.set_cursor_icon(icon);
+        if primary_pressed {
+            ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Paint a crisp 14x14 vector shell icon centered at `center`.
+pub fn paint_shell_icon(painter: &Painter, center: Pos2, kind: ShellKind) {
+    match kind {
+        ShellKind::GitBash => {
+            // Git orange diamond (#F05032) with white branch glyph inside
+            let r = 6.5;
+            let orange = Color32::from_rgb(0xF0, 0x50, 0x32);
+            painter.add(Shape::convex_polygon(
+                vec![
+                    pos2(center.x, center.y - r),
+                    pos2(center.x + r, center.y),
+                    pos2(center.x, center.y + r),
+                    pos2(center.x - r, center.y),
+                ],
+                orange,
+                Stroke::NONE,
+            ));
+            let white = Color32::WHITE;
+            let s = Stroke::new(1.2_f32, white);
+            painter.line_segment(
+                [pos2(center.x - 1.2, center.y - 2.6), pos2(center.x - 1.2, center.y + 2.6)],
+                s,
+            );
+            painter.line_segment(
+                [pos2(center.x - 1.2, center.y - 0.6), pos2(center.x + 1.8, center.y + 1.4)],
+                s,
+            );
+            painter.circle_filled(pos2(center.x - 1.2, center.y - 2.4), 1.15, white);
+            painter.circle_filled(pos2(center.x - 1.2, center.y + 2.4), 1.15, white);
+            painter.circle_filled(pos2(center.x + 1.8, center.y + 1.4), 1.15, white);
+        }
+        ShellKind::PowerShell => {
+            // PowerShell blue rounded square (#2B7DE9) with crisp white `>_`
+            let rect = Rect::from_center_size(center, vec2(13.0, 12.0));
+            painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x2B, 0x7D, 0xE9));
+            let s = Stroke::new(1.3_f32, Color32::WHITE);
+            // `>` chevron
+            painter.line_segment(
+                [pos2(center.x - 3.6, center.y - 2.6), pos2(center.x - 0.8, center.y)],
+                s,
+            );
+            painter.line_segment(
+                [pos2(center.x - 3.6, center.y + 2.6), pos2(center.x - 0.8, center.y)],
+                s,
+            );
+            // `_` underscore
+            painter.line_segment(
+                [pos2(center.x + 0.6, center.y + 2.6), pos2(center.x + 4.0, center.y + 2.6)],
+                s,
+            );
+        }
+        ShellKind::Cmd => {
+            // Neutral slate rounded square with crisp `C:` prompt look
+            let rect = Rect::from_center_size(center, vec2(13.0, 12.0));
+            painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x52, 0x58, 0x66));
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                "C:",
+                FontId::monospace(8.0),
+                Color32::WHITE,
+            );
+        }
+    }
+}
+
+/// Render the custom integrated dark title/tab bar and optional profile selector popup.
+pub fn show_titlebar(
+    ctx: &egui::Context,
+    ui: &mut egui::Ui,
+    tabs: &[TabHeader<'_>],
+    profiles: &[ShellProfile],
+    profile_menu_open: &mut bool,
+    is_maximized: bool,
+) -> TitlebarActions {
+    let mut actions = TitlebarActions::default();
+
+    let (bar_rect, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), TITLEBAR_HEIGHT),
+        Sense::hover(),
+    );
+    let painter = ui.painter_at(bar_rect);
+
+    // Titlebar background
+    painter.rect_filled(bar_rect, CornerRadius::ZERO, color32(theme::BG_TITLEBAR));
+
+    // Bottom subtle separator line (drawn before active tab so active tab sits seamlessly on top)
+    painter.line_segment(
+        [
+            pos2(bar_rect.left(), bar_rect.bottom() - 0.5),
+            pos2(bar_rect.right(), bar_rect.bottom() - 0.5),
+        ],
+        Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
+    );
+
+    // Reserve far-right space for Minimize, Maximize/Restore, Close buttons
+    let controls_total_w = WINDOW_CTRL_W * 3.0;
+    let controls_left = (bar_rect.right() - controls_total_w).max(bar_rect.left());
+
+    // Reserve space for `+` and `v` buttons plus minimum draggable gap
+    let new_btn_group_w = 56.0;
+    let min_drag_gap = 64.0;
+    let tabs_left = bar_rect.left() + 8.0;
+    let max_tabs_area_w = (controls_left - tabs_left - new_btn_group_w - min_drag_gap).max(96.0);
+    let tab_count = tabs.len().max(1);
+    let tab_w = (max_tabs_area_w / tab_count as f32).clamp(96.0, 210.0);
+    let tab_top = bar_rect.top() + 5.0;
+    let tab_bottom = bar_rect.bottom();
+
+    let mut cursor_x = tabs_left;
+    let tab_rounding = CornerRadius {
+        nw: 6,
+        ne: 6,
+        sw: 0,
+        se: 0,
+    };
+
+    for (idx, tab) in tabs.iter().enumerate() {
+        let tab_rect = Rect::from_min_max(pos2(cursor_x, tab_top), pos2(cursor_x + tab_w, tab_bottom));
+        let close_rect = Rect::from_center_size(
+            pos2(tab_rect.right() - 16.0, tab_rect.center().y),
+            vec2(20.0, 20.0),
+        );
+
+        let close_resp = ui.interact(
+            close_rect,
+            Id::new(("dax_tab_close", tab.id)),
+            Sense::click(),
+        );
+        let tab_resp = ui.interact(tab_rect, Id::new(("dax_tab", tab.id)), Sense::click());
+
+        let bg = if tab.active {
+            color32(theme::BG_TAB_ACTIVE)
+        } else if tab_resp.hovered() || close_resp.hovered() {
+            color32(theme::BG_TAB_HOVER)
+        } else {
+            Color32::TRANSPARENT
+        };
+
+        if bg != Color32::TRANSPARENT {
+            painter.rect_filled(tab_rect, tab_rounding, bg);
+        }
+
+        if tab.active {
+            // Subtle top/side accent border on active tab for depth
+            painter.rect_stroke(
+                Rect::from_min_max(tab_rect.min, pos2(tab_rect.right(), tab_rect.bottom() + 2.0)),
+                tab_rounding,
+                Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
+                StrokeKind::Inside,
+            );
+            // Cover the bottom separator line directly under the active tab
+            painter.line_segment(
+                [
+                    pos2(tab_rect.left() + 1.0, bar_rect.bottom() - 0.5),
+                    pos2(tab_rect.right() - 1.0, bar_rect.bottom() - 0.5),
+                ],
+                Stroke::new(1.5_f32, color32(theme::BG_TAB_ACTIVE)),
+            );
+        } else {
+            // Subtle divider between adjacent inactive tabs
+            let next_is_active = tabs.get(idx + 1).is_some_and(|t| t.active);
+            if !next_is_active && idx + 1 < tabs.len() {
+                painter.line_segment(
+                    [
+                        pos2(tab_rect.right() - 0.5, tab_top + 8.0),
+                        pos2(tab_rect.right() - 0.5, tab_bottom - 8.0),
+                    ],
+                    Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
+                );
+            }
+        }
+
+        // Shell badge icon
+        paint_shell_icon(&painter, pos2(tab_rect.left() + 16.0, tab_rect.center().y), tab.kind);
+
+        // Tab title (clipped inside the space between icon and close button)
+        let text_rect = Rect::from_min_max(
+            pos2(tab_rect.left() + 29.0, tab_rect.top()),
+            pos2(close_rect.left() - 4.0, tab_rect.bottom()),
+        );
+        let text_color = if tab.active {
+            color32(theme::FG_DEFAULT)
+        } else {
+            color32(theme::FG_MUTED)
+        };
+        let title_painter = ui.painter_at(text_rect);
+        title_painter.text(
+            pos2(text_rect.left(), text_rect.center().y),
+            Align2::LEFT_CENTER,
+            tab.title,
+            FontId::proportional(12.5),
+            text_color,
+        );
+
+        // Close `×` button
+        if close_resp.hovered() {
+            painter.rect_filled(
+                close_rect,
+                CornerRadius::same(4),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+            );
+        }
+        let x_color = if close_resp.hovered() {
+            Color32::WHITE
+        } else {
+            color32(theme::FG_MUTED)
+        };
+        let xc = close_rect.center();
+        let xd = 3.6;
+        let x_stroke = Stroke::new(1.25_f32, x_color);
+        painter.line_segment([pos2(xc.x - xd, xc.y - xd), pos2(xc.x + xd, xc.y + xd)], x_stroke);
+        painter.line_segment([pos2(xc.x + xd, xc.y - xd), pos2(xc.x - xd, xc.y + xd)], x_stroke);
+
+        if close_resp.clicked() || tab_resp.middle_clicked() {
+            actions.close_tab = Some(idx);
+        } else if tab_resp.clicked() {
+            actions.activate_tab = Some(idx);
+        }
+
+        cursor_x += tab_w + 2.0;
+    }
+
+    // `+` (new default tab) and `v` (profile menu dropdown) buttons
+    let btn_y_center = bar_rect.center().y + 1.0;
+    let plus_rect = Rect::from_min_size(pos2(cursor_x + 4.0, btn_y_center - 13.0), vec2(27.0, 26.0));
+    let drop_rect = Rect::from_min_size(pos2(plus_rect.right() + 1.0, btn_y_center - 13.0), vec2(23.0, 26.0));
+
+    let plus_resp = ui.interact(plus_rect, Id::new("dax_new_tab_btn"), Sense::click());
+    let drop_resp = ui.interact(drop_rect, Id::new("dax_profile_drop_btn"), Sense::click());
+
+    if plus_resp.hovered() {
+        painter.rect_filled(
+            plus_rect,
+            CornerRadius {
+                nw: 4,
+                ne: 0,
+                sw: 4,
+                se: 0,
+            },
+            color32(theme::BG_TAB_HOVER),
+        );
+    }
+    let plus_c = plus_rect.center();
+    let plus_fg = if plus_resp.hovered() {
+        Color32::WHITE
+    } else {
+        color32(theme::FG_DEFAULT)
+    };
+    painter.line_segment(
+        [pos2(plus_c.x - 4.5, plus_c.y), pos2(plus_c.x + 4.5, plus_c.y)],
+        Stroke::new(1.4_f32, plus_fg),
+    );
+    painter.line_segment(
+        [pos2(plus_c.x, plus_c.y - 4.5), pos2(plus_c.x, plus_c.y + 4.5)],
+        Stroke::new(1.4_f32, plus_fg),
+    );
+
+    // Subtle divider between `+` and `v`
+    painter.line_segment(
+        [
+            pos2(plus_rect.right() + 0.5, plus_rect.top() + 5.0),
+            pos2(plus_rect.right() + 0.5, plus_rect.bottom() - 5.0),
+        ],
+        Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
+    );
+
+    if drop_resp.hovered() || *profile_menu_open {
+        painter.rect_filled(
+            drop_rect,
+            CornerRadius {
+                nw: 0,
+                ne: 4,
+                sw: 0,
+                se: 4,
+            },
+            color32(theme::BG_TAB_HOVER),
+        );
+    }
+    let dc = drop_rect.center();
+    let drop_fg = if drop_resp.hovered() || *profile_menu_open {
+        Color32::WHITE
+    } else {
+        color32(theme::FG_MUTED)
+    };
+    painter.line_segment(
+        [pos2(dc.x - 3.6, dc.y - 1.5), pos2(dc.x, dc.y + 2.3)],
+        Stroke::new(1.35_f32, drop_fg),
+    );
+    painter.line_segment(
+        [pos2(dc.x + 3.6, dc.y - 1.5), pos2(dc.x, dc.y + 2.3)],
+        Stroke::new(1.35_f32, drop_fg),
+    );
+
+    if plus_resp.clicked() {
+        actions.new_tab_default = true;
+        *profile_menu_open = false;
+    }
+    if drop_resp.clicked() {
+        *profile_menu_open = !*profile_menu_open;
+    }
+
+    // Draggable empty titlebar strip
+    let drag_left = (drop_rect.right() + 4.0).min(controls_left);
+    if controls_left > drag_left {
+        let drag_rect = Rect::from_min_max(
+            pos2(drag_left, bar_rect.top()),
+            pos2(controls_left, bar_rect.bottom()),
+        );
+        let drag_resp = ui.interact(drag_rect, Id::new("dax_titlebar_drag"), Sense::click_and_drag());
+        if drag_resp.double_clicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
+        } else if drag_resp.drag_started_by(PointerButton::Primary) {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+    }
+
+    // Window control buttons on the far right: Minimize, Maximize/Restore, Close
+    let min_rect = Rect::from_min_size(pos2(controls_left, bar_rect.top()), vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT));
+    let max_rect = Rect::from_min_size(pos2(min_rect.right(), bar_rect.top()), vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT));
+    let cls_rect = Rect::from_min_size(pos2(max_rect.right(), bar_rect.top()), vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT));
+
+    let min_resp = ui.interact(min_rect, Id::new("dax_win_min"), Sense::click());
+    let max_resp = ui.interact(max_rect, Id::new("dax_win_max"), Sense::click());
+    let cls_resp = ui.interact(cls_rect, Id::new("dax_win_close"), Sense::click());
+
+    // Minimize (`─`)
+    if min_resp.hovered() {
+        painter.rect_filled(min_rect, CornerRadius::ZERO, color32(theme::BG_TAB_HOVER));
+    }
+    let mc = min_rect.center();
+    painter.line_segment(
+        [pos2(mc.x - 5.0, mc.y), pos2(mc.x + 5.0, mc.y)],
+        Stroke::new(1.2_f32, color32(theme::FG_DEFAULT)),
+    );
+    if min_resp.clicked() {
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+    }
+
+    // Maximize / Restore (`□`)
+    if max_resp.hovered() {
+        painter.rect_filled(max_rect, CornerRadius::ZERO, color32(theme::BG_TAB_HOVER));
+    }
+    let xc = max_rect.center();
+    let max_stroke = Stroke::new(1.15_f32, color32(theme::FG_DEFAULT));
+    if is_maximized {
+        // Overlapping restore squares
+        let front = Rect::from_center_size(pos2(xc.x - 1.2, xc.y + 1.2), vec2(8.0, 8.0));
+        painter.rect_stroke(front, CornerRadius::ZERO, max_stroke, StrokeKind::Middle);
+        painter.line_segment(
+            [pos2(xc.x - 2.2, xc.y - 4.8), pos2(xc.x + 4.8, xc.y - 4.8)],
+            max_stroke,
+        );
+        painter.line_segment(
+            [pos2(xc.x + 4.8, xc.y - 4.8), pos2(xc.x + 4.8, xc.y + 2.2)],
+            max_stroke,
+        );
+    } else {
+        let sq = Rect::from_center_size(xc, vec2(9.2, 9.2));
+        painter.rect_stroke(sq, CornerRadius::ZERO, max_stroke, StrokeKind::Middle);
+    }
+    if max_resp.clicked() {
+        ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
+    }
+
+    // Close (`×` with Windows red hover)
+    if cls_resp.hovered() {
+        painter.rect_filled(cls_rect, CornerRadius::ZERO, Color32::from_rgb(0xC4, 0x2B, 0x1C));
+    }
+    let cc = cls_rect.center();
+    let cd = 4.6;
+    let close_fg = if cls_resp.hovered() {
+        Color32::WHITE
+    } else {
+        color32(theme::FG_DEFAULT)
+    };
+    let close_stroke = Stroke::new(1.25_f32, close_fg);
+    painter.line_segment([pos2(cc.x - cd, cc.y - cd), pos2(cc.x + cd, cc.y + cd)], close_stroke);
+    painter.line_segment([pos2(cc.x + cd, cc.y - cd), pos2(cc.x - cd, cc.y + cd)], close_stroke);
+    if cls_resp.clicked() {
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
+    // Profile selector dropdown popup menu
+    if *profile_menu_open {
+        let menu_pos = pos2(plus_rect.left(), bar_rect.bottom() + 4.0);
+        let menu_width = 196.0;
+        let visible_profiles: Vec<&ShellProfile> = {
+            let avail: Vec<&ShellProfile> = profiles.iter().filter(|p| p.available).collect();
+            if avail.is_empty() {
+                profiles.iter().collect()
+            } else {
+                avail
+            }
+        };
+
+        let area_resp = Area::new(Id::new("dax_profile_popup"))
+            .order(Order::Foreground)
+            .fixed_pos(menu_pos)
+            .show(ctx, |ui| {
+                let frame = egui::Frame::NONE
+                    .fill(Color32::from_rgb(0x20, 0x23, 0x2B))
+                    .stroke(Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(5));
+
+                frame.show(ui, |ui| {
+                    ui.set_min_width(menu_width);
+                    for (idx, profile) in visible_profiles.iter().enumerate() {
+                        let (row_rect, row_resp) = ui.allocate_exact_size(
+                            vec2(menu_width, 30.0),
+                            Sense::click(),
+                        );
+                        let p = ui.painter_at(row_rect);
+                        if row_resp.hovered() {
+                            p.rect_filled(
+                                row_rect,
+                                CornerRadius::same(4),
+                                color32(theme::BG_TAB_HOVER),
+                            );
+                        }
+                        paint_shell_icon(&p, pos2(row_rect.left() + 14.0, row_rect.center().y), profile.kind);
+                        let label = if profile.name.is_empty() {
+                            profile.kind.display_name()
+                        } else {
+                            profile.name.as_str()
+                        };
+                        p.text(
+                            pos2(row_rect.left() + 30.0, row_rect.center().y),
+                            Align2::LEFT_CENTER,
+                            label,
+                            FontId::proportional(13.0),
+                            color32(theme::FG_DEFAULT),
+                        );
+
+                        if row_resp.clicked() {
+                            actions.new_tab_profile = Some((*profile).clone());
+                            *profile_menu_open = false;
+                        }
+                        let _ = idx;
+                    }
+                });
+            });
+
+        // Close popup if Escape pressed or user clicked outside both popup and toggle button
+        let clicked_outside = ctx.input(|i| {
+            i.key_pressed(egui::Key::Escape)
+                || (i.pointer.primary_clicked()
+                    && i.pointer.interact_pos().is_some_and(|pos| {
+                        !area_resp.response.rect.contains(pos) && !drop_rect.contains(pos)
+                    }))
+        });
+        if clicked_outside {
+            *profile_menu_open = false;
+        }
+    }
+
+    actions
+}
