@@ -22,12 +22,10 @@ jobs:
       - name: Audit Cargo.lock for known vulnerabilities
         run: cargo audit
 
-  build-and-release:
-    name: Build & Publish Windows Release
+  build-windows:
+    name: Build Windows (x86_64)
     needs: [security-audit]
     runs-on: windows-latest
-    permissions:
-      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -46,40 +44,141 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
-      - name: Prepare release artifacts and SHA-256 checksum
+      - name: Stage Windows binary
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/dax.exe dist/dax.exe
-          $hash = (Get-FileHash dist/dax.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  dax.exe" | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii -NoNewline
-          Write-Host "SHA256(dax.exe) = $hash"
+          Copy-Item target/release/dax.exe dist/dax-windows-x86_64.exe
 
-      - name: Create GitHub Release
-        shell: pwsh
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dax-windows-x86_64
+          path: dist/dax-windows-x86_64.exe
+
+  build-macos:
+    name: Build macOS (Apple Silicon arm64)
+    needs: [security-audit]
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package daX.app bundle
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${TAG_NAME#v}"
+          APP="dist/daX.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist/AppIcon.iconset
+          cp target/release/dax "$APP/Contents/MacOS/dax"
+          chmod 755 "$APP/Contents/MacOS/dax"
+
+          for size in 16 32 128 256 512; do
+            sips -z "$size" "$size" assets/app_icon.png --out "dist/AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
+            double=$((size * 2))
+            sips -z "$double" "$double" assets/app_icon.png --out "dist/AppIcon.iconset/icon_${size}x${size}@2x.png" >/dev/null
+          done
+          iconutil -c icns dist/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>daX</string>
+            <key>CFBundleDisplayName</key>
+            <string>daX</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.oscarge11.dax</string>
+            <key>CFBundleVersion</key>
+            <string>${TAG_VERSION}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${TAG_VERSION}</string>
+            <key>CFBundleExecutable</key>
+            <string>dax</string>
+            <key>CFBundleIconFile</key>
+            <string>AppIcon</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          codesign --force --deep --sign - "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" dist/dax-macos-arm64.zip
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dax-macos-arm64
+          path: dist/dax-macos-arm64.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums and publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.ref_name }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
-          $hash = (Get-Content dist/SHA256SUMS.txt -Raw).Trim()
-          $template = @'
-          ## daX __TAG__ (Windows x86_64)
+          set -euo pipefail
+          cd release-artifacts
+          sha256sum dax-macos-arm64.zip dax-windows-x86_64.exe > SHA256SUMS.txt
+          CHECKSUMS="$(cat SHA256SUMS.txt)"
 
-          Built cleanly on GitHub Actions from commit `__SHA__` after passing `cargo test`, `cargo clippy`, and `cargo audit` (RustSec).
+          cat > release-notes.md <<EOF
+          ## daX ${TAG_NAME} (macOS Apple Silicon + Windows x86_64)
+
+          Built cleanly on GitHub Actions from commit \`${COMMIT_SHA}\` after passing \`cargo test\`, \`cargo clippy\`, and \`cargo audit\` (RustSec) on both macOS and Windows.
+
+          ### Downloads
+          - **macOS (Apple Silicon M1/M2/M3/M4):** \`dax-macos-arm64.zip\` (contains ad-hoc signed \`daX.app\`)
+          - **Windows (x86_64):** \`dax-windows-x86_64.exe\`
 
           ### SHA-256 Verification
-          ```text
-          __HASH__
-          ```
+          \`\`\`text
+          ${CHECKSUMS}
+          \`\`\`
 
-          Verify in PowerShell before running:
-          ```powershell
-          (Get-FileHash .\dax.exe -Algorithm SHA256).Hash.ToLower()
-          ```
-          '@
-          $notes = $template.Replace('__TAG__', $env:TAG_NAME).Replace('__SHA__', $env:COMMIT_SHA).Replace('__HASH__', $hash)
-          Set-Content -Path dist/release-notes.md -Value $notes -Encoding utf8
-          gh release create $env:TAG_NAME dist/dax.exe dist/SHA256SUMS.txt `
-            --title "daX $env:TAG_NAME" `
-            --notes-file dist/release-notes.md
+          - **macOS:** \`shasum -a 256 dax-macos-arm64.zip\`
+          - **Windows (PowerShell):** \`(Get-FileHash .\dax-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()\`
+          EOF
+
+          gh release create "${TAG_NAME}" \
+            dax-macos-arm64.zip \
+            dax-windows-x86_64.exe \
+            SHA256SUMS.txt \
+            --title "daX ${TAG_NAME}" \
+            --notes-file release-notes.md

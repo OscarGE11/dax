@@ -1,5 +1,6 @@
 //! Shell profile discovery, fast OSC 9001 prompt hooks, and pure-Rust Git HEAD reader.
 
+#[cfg(windows)]
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::Read;
@@ -11,13 +12,23 @@ use crate::types::{ShellKind, ShellProfile};
 
 const MAX_GIT_FILE_BYTES: u64 = 4096;
 
-/// Compact bash rc script written to `%LOCALAPPDATA%/daX/dax_bashrc.sh`.
+/// Compact bash rc script written to the per-user daX data directory.
 /// Zero external process spawns (no OhMyPosh, no subshells).
 const BASHRC_SCRIPT: &str = "\
 # daX lightweight prompt hook (no OhMyPosh)
 export TERM=xterm-256color
 export COLORTERM=truecolor
-alias ls='ls --color=auto'
+case \"$OSTYPE\" in
+  darwin*)
+    export CLICOLOR=1
+    if [[ -d /opt/homebrew/bin && \":$PATH:\" != *\":/opt/homebrew/bin:\"* ]]; then
+      export PATH=\"/opt/homebrew/bin:/opt/homebrew/sbin:$PATH\"
+    fi
+    ;;
+  *)
+    alias ls='ls --color=auto'
+    ;;
+esac
 
 __dax_in_cmd=0
 __dax_cmd_start=0
@@ -67,6 +78,102 @@ PROMPT_COMMAND='__dax_prompt_cmd'
 trap '__dax_preexec' DEBUG
 ";
 
+/// Lightweight Zsh `.zshenv` forwarder inside daX's managed ZDOTDIR.
+const ZSHENV_SCRIPT: &str = "\
+# daX ZDOTDIR .zshenv forwarder
+__dax_orig=\"${DAX_ORIG_ZDOTDIR:-$HOME}\"
+if [[ \"$__dax_orig\" != \"$ZDOTDIR\" && -r \"$__dax_orig/.zshenv\" ]]; then
+  source \"$__dax_orig/.zshenv\"
+fi
+unset __dax_orig
+";
+
+/// Lightweight Zsh `.zprofile` forwarder (loads Homebrew / user login PATH on macOS).
+const ZPROFILE_SCRIPT: &str = "\
+# daX ZDOTDIR .zprofile forwarder
+__dax_orig=\"${DAX_ORIG_ZDOTDIR:-$HOME}\"
+if [[ \"$__dax_orig\" != \"$ZDOTDIR\" && -r \"$__dax_orig/.zprofile\" ]]; then
+  source \"$__dax_orig/.zprofile\"
+fi
+unset __dax_orig
+";
+
+/// Compact Zsh `.zshrc` hook that preserves user environment/aliases and installs
+/// daX's native OSC 9001 prompt pill hook.
+const ZSHRC_SCRIPT: &str = "\
+# daX lightweight Zsh prompt hook
+__dax_self=\"$ZDOTDIR\"
+if [[ -n \"${DAX_ORIG_ZDOTDIR:-}\" && \"$DAX_ORIG_ZDOTDIR\" != \"$__dax_self\" ]]; then
+  export ZDOTDIR=\"$DAX_ORIG_ZDOTDIR\"
+else
+  unset ZDOTDIR
+fi
+unset DAX_ORIG_ZDOTDIR
+__dax_user_rc=\"${ZDOTDIR:-$HOME}/.zshrc\"
+if [[ \"$__dax_user_rc\" != \"$__dax_self/.zshrc\" && -r \"$__dax_user_rc\" ]]; then
+  source \"$__dax_user_rc\"
+fi
+unset __dax_self __dax_user_rc
+
+export TERM=xterm-256color
+export COLORTERM=truecolor
+export CLICOLOR=1
+zmodload zsh/datetime 2>/dev/null || true
+autoload -Uz add-zsh-hook
+
+typeset -g __dax_in_cmd=0
+typeset -g __dax_cmd_start=0
+typeset -g __dax_now=0
+
+__dax_now_ms() {
+  if [[ -n \"${EPOCHREALTIME:-}\" ]]; then
+    local t=\"$EPOCHREALTIME\"
+    local sec=\"${t%%[.,]*}\"
+    local frac=\"${t#*[.,]}000\"
+    __dax_now=$(( 10#${sec:-0} * 1000 + 10#${frac[1,3]:-0} ))
+  else
+    __dax_now=$(( SECONDS * 1000 ))
+  fi
+}
+
+__dax_preexec() {
+  __dax_in_cmd=1
+  __dax_now_ms
+  __dax_cmd_start=$__dax_now
+}
+
+__dax_precmd() {
+  local exit_code=$?
+  local dur=0
+  if (( __dax_in_cmd == 1 )); then
+    __dax_now_ms
+    dur=$(( __dax_now - __dax_cmd_start ))
+    if (( dur < 0 )); then dur=0; fi
+    __dax_in_cmd=0
+  fi
+  PROMPT=\"\"
+  RPROMPT=\"\"
+  local u=\"${USER:-user}\"
+  printf '\\033]9001;user=%s;ms=%s;exit=%s;cwd=%s\\007' \"$u\" \"$dur\" \"$exit_code\" \"$PWD\"
+}
+
+PROMPT=\"\"
+RPROMPT=\"\"
+add-zsh-hook preexec __dax_preexec
+add-zsh-hook precmd __dax_precmd
+";
+
+/// Lightweight Fish prompt hook emitting OSC 9001.
+const FISH_PROMPT_SCRIPT: &str = "\
+function fish_prompt; \
+set -l ec $status; \
+set -l dur 0; \
+if set -q CMD_DURATION; set dur $CMD_DURATION; end; \
+set -l u \"$USER\"; \
+if test -z \"$u\"; set u user; end; \
+printf '\\033]9001;user=%s;ms=%s;exit=%s;cwd=%s\\007' \"$u\" \"$dur\" \"$ec\" \"$PWD\"; \
+end";
+
 /// Fast PowerShell prompt hook compatible with both PowerShell 7 (`pwsh`) and Windows PowerShell 5.1.
 /// Uses single quotes only to avoid Windows command-line double-quote escaping issues.
 const PWSH_PROMPT_SCRIPT: &str = "\
@@ -86,33 +193,84 @@ $p=(Get-Location).Path; \
 return ' ' \
 }";
 
-/// Discover available Windows shell profiles in priority order: `GitBash`, `PowerShell`, `Cmd`.
+/// Discover available shell profiles in priority order for the current OS.
+/// - Windows: `GitBash`, `PowerShell`, `Cmd`
+/// - macOS / Unix: `Zsh`, `Bash`, `Fish`
 pub fn discover_profiles() -> Vec<ShellProfile> {
-    vec![
-        discover_git_bash(),
-        discover_powershell(),
-        discover_cmd(),
-    ]
+    #[cfg(windows)]
+    {
+        vec![
+            discover_git_bash(),
+            discover_powershell(),
+            discover_cmd(),
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        vec![discover_zsh(), discover_unix_bash(), discover_fish()]
+    }
 }
 
-/// Return the highest-priority available shell profile (`GitBash` -> `PowerShell` -> `Cmd`).
+/// Return the highest-priority available shell profile for the current OS.
 pub fn default_profile() -> ShellProfile {
     let profiles = discover_profiles();
-    for kind in [ShellKind::GitBash, ShellKind::PowerShell, ShellKind::Cmd] {
-        if let Some(p) = profiles.iter().find(|p| p.kind == kind && p.available) {
-            return p.clone();
+
+    #[cfg(windows)]
+    {
+        for kind in [ShellKind::GitBash, ShellKind::PowerShell, ShellKind::Cmd] {
+            if let Some(p) = profiles.iter().find(|p| p.kind == kind && p.available) {
+                return p.clone();
+            }
         }
+        profiles
+            .into_iter()
+            .find(|p| p.kind == ShellKind::Cmd)
+            .unwrap_or_else(|| ShellProfile {
+                kind: ShellKind::Cmd,
+                name: ShellKind::Cmd.display_name().to_string(),
+                executable: "cmd.exe".to_string(),
+                args: Vec::new(),
+                available: false,
+            })
     }
-    profiles
-        .into_iter()
-        .find(|p| p.kind == ShellKind::Cmd)
-        .unwrap_or_else(|| ShellProfile {
-            kind: ShellKind::Cmd,
-            name: ShellKind::Cmd.display_name().to_string(),
-            executable: "cmd.exe".to_string(),
-            args: Vec::new(),
-            available: false,
-        })
+
+    #[cfg(not(windows))]
+    {
+        // Respect user's configured $SHELL if it matches one of the discovered available shells.
+        if let Ok(shell_env) = std::env::var("SHELL") {
+            let name = Path::new(&shell_env)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            let preferred = match name {
+                "zsh" => Some(ShellKind::Zsh),
+                "bash" => Some(ShellKind::Bash),
+                "fish" => Some(ShellKind::Fish),
+                _ => None,
+            };
+            if let Some(kind) = preferred {
+                if let Some(p) = profiles.iter().find(|p| p.kind == kind && p.available) {
+                    return p.clone();
+                }
+            }
+        }
+
+        for kind in [ShellKind::Zsh, ShellKind::Bash, ShellKind::Fish] {
+            if let Some(p) = profiles.iter().find(|p| p.kind == kind && p.available) {
+                return p.clone();
+            }
+        }
+        profiles
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| ShellProfile {
+                kind: ShellKind::Zsh,
+                name: ShellKind::Zsh.display_name().to_string(),
+                executable: "/bin/zsh".to_string(),
+                args: vec!["-i".to_string(), "-l".to_string()],
+                available: false,
+            })
+    }
 }
 
 /// Pure-Rust, zero-subprocess `.git/HEAD` reader (<1ms).
@@ -196,12 +354,32 @@ pub fn build_launch_command(
     }
 
     match profile.kind {
-        ShellKind::GitBash => {
+        ShellKind::GitBash | ShellKind::Bash => {
             let rc_path = ensure_dax_bashrc()?;
-            let rc_arg = rc_path.to_string_lossy().replace('\\', "/");
+            let rc_arg = if cfg!(windows) {
+                rc_path.to_string_lossy().replace('\\', "/")
+            } else {
+                rc_path.to_string_lossy().into_owned()
+            };
             cmd.arg("--rcfile");
             cmd.arg(rc_arg);
             cmd.arg("-i");
+        }
+        ShellKind::Zsh => {
+            let zdotdir = ensure_dax_zdotdir()?;
+            if let Ok(orig) = std::env::var("ZDOTDIR") {
+                if !orig.is_empty() && Path::new(&orig) != zdotdir.as_path() {
+                    cmd.env("DAX_ORIG_ZDOTDIR", orig);
+                }
+            }
+            cmd.env("ZDOTDIR", zdotdir.to_string_lossy().into_owned());
+            cmd.arg("-i");
+            cmd.arg("-l");
+        }
+        ShellKind::Fish => {
+            cmd.arg("-i");
+            cmd.arg("-C");
+            cmd.arg(FISH_PROMPT_SCRIPT);
         }
         ShellKind::PowerShell => {
             cmd.arg("-NoLogo");
@@ -226,6 +404,7 @@ pub fn build_launch_command(
 // Internal helpers
 // ---------------------------------------------------------------------------
 
+#[cfg(windows)]
 fn discover_git_bash() -> ShellProfile {
     let mut candidates: Vec<PathBuf> = vec![
         PathBuf::from(r"C:\Program Files\Git\bin\bash.exe"),
@@ -261,6 +440,7 @@ fn discover_git_bash() -> ShellProfile {
     }
 }
 
+#[cfg(windows)]
 fn discover_powershell() -> ShellProfile {
     // Prefer standard trusted installation paths before searching PATH to avoid PATH hijacking.
     let mut pwsh_candidates: Vec<PathBuf> = vec![PathBuf::from(
@@ -299,6 +479,7 @@ fn discover_powershell() -> ShellProfile {
     }
 }
 
+#[cfg(windows)]
 fn discover_cmd() -> ShellProfile {
     let sys_root = std::env::var_os("SystemRoot").unwrap_or_else(|| OsString::from(r"C:\Windows"));
     let sys_cmd = PathBuf::from(sys_root).join(r"System32\cmd.exe");
@@ -331,11 +512,68 @@ fn discover_cmd() -> ShellProfile {
     }
 }
 
+#[cfg(windows)]
 fn is_wsl_bash(path: &Path) -> bool {
     let lower = path.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
     lower.ends_with(r"\system32\bash.exe")
         || lower.ends_with(r"\syswow64\bash.exe")
         || lower.ends_with(r"\windowsapps\bash.exe")
+}
+
+#[cfg(not(windows))]
+fn discover_unix_shell(kind: ShellKind, exe_name: &str, trusted_paths: &[&str], args: Vec<String>) -> ShellProfile {
+    let found = trusted_paths
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+        .or_else(|| find_in_path(exe_name, |_| true));
+
+    match found {
+        Some(path) => ShellProfile {
+            kind,
+            name: kind.display_name().to_string(),
+            executable: path.to_string_lossy().into_owned(),
+            args,
+            available: true,
+        },
+        None => ShellProfile {
+            kind,
+            name: kind.display_name().to_string(),
+            executable: exe_name.to_string(),
+            args,
+            available: false,
+        },
+    }
+}
+
+#[cfg(not(windows))]
+fn discover_zsh() -> ShellProfile {
+    discover_unix_shell(
+        ShellKind::Zsh,
+        "zsh",
+        &["/bin/zsh", "/opt/homebrew/bin/zsh", "/usr/local/bin/zsh", "/usr/bin/zsh"],
+        vec!["-i".to_string(), "-l".to_string()],
+    )
+}
+
+#[cfg(not(windows))]
+fn discover_unix_bash() -> ShellProfile {
+    discover_unix_shell(
+        ShellKind::Bash,
+        "bash",
+        &["/opt/homebrew/bin/bash", "/usr/local/bin/bash", "/bin/bash", "/usr/bin/bash"],
+        vec!["-i".to_string()],
+    )
+}
+
+#[cfg(not(windows))]
+fn discover_fish() -> ShellProfile {
+    discover_unix_shell(
+        ShellKind::Fish,
+        "fish",
+        &["/opt/homebrew/bin/fish", "/usr/local/bin/fish", "/usr/bin/fish"],
+        vec!["-i".to_string()],
+    )
 }
 
 fn find_in_path(exe_name: &str, predicate: impl Fn(&Path) -> bool) -> Option<PathBuf> {
@@ -371,34 +609,86 @@ fn read_small_file_to_string(path: &Path) -> Option<String> {
     Some(buf)
 }
 
-fn ensure_dax_bashrc() -> Result<PathBuf, String> {
-    let base_dir = std::env::var_os("LOCALAPPDATA")
-        .map(|d| PathBuf::from(d).join("daX"))
-        .unwrap_or_else(std::env::temp_dir);
-    fs::create_dir_all(&base_dir)
-        .map_err(|e| format!("Failed to create '{}': {e}", base_dir.display()))?;
+fn dax_config_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|d| PathBuf::from(d).join("daX"))
+            .unwrap_or_else(std::env::temp_dir)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .map(|h| PathBuf::from(h).join("Library/Application Support/daX"))
+            .unwrap_or_else(std::env::temp_dir)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(|d| PathBuf::from(d).join("daX"))
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/daX")))
+            .unwrap_or_else(std::env::temp_dir)
+    }
+}
 
-    let rc_path = base_dir.join("dax_bashrc.sh");
-    let already_current = fs::read_to_string(&rc_path)
-        .map(|existing| existing == BASHRC_SCRIPT)
+fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|e| format!("Failed to create '{}': {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
+fn write_managed_file(dir: &Path, filename: &str, content: &str) -> Result<PathBuf, String> {
+    let target_path = dir.join(filename);
+    let already_current = fs::read_to_string(&target_path)
+        .map(|existing| existing == content)
         .unwrap_or(false);
 
     if !already_current {
-        let tmp_name = format!("dax_bashrc.{}.tmp", std::process::id());
-        let tmp_path = base_dir.join(tmp_name);
-        fs::write(&tmp_path, BASHRC_SCRIPT)
+        let tmp_name = format!("{filename}.{}.tmp", std::process::id());
+        let tmp_path = dir.join(tmp_name);
+        fs::write(&tmp_path, content)
             .map_err(|e| format!("Failed to write '{}': {e}", tmp_path.display()))?;
-        if fs::rename(&tmp_path, &rc_path).is_err() {
-            // On Windows, rename fails if target already exists; fall back to atomic-ish replace.
-            let _ = fs::remove_file(&rc_path);
-            fs::rename(&tmp_path, &rc_path).or_else(|_| {
-                let _ = fs::remove_file(&tmp_path);
-                fs::write(&rc_path, BASHRC_SCRIPT)
-            })
-            .map_err(|e| format!("Failed to update '{}': {e}", rc_path.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+        }
+        if fs::rename(&tmp_path, &target_path).is_err() {
+            // On Windows, rename fails if target already exists; fall back to replace.
+            let _ = fs::remove_file(&target_path);
+            fs::rename(&tmp_path, &target_path)
+                .or_else(|_| {
+                    let _ = fs::remove_file(&tmp_path);
+                    fs::write(&target_path, content)
+                })
+                .map_err(|e| format!("Failed to update '{}': {e}", target_path.display()))?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&target_path, fs::Permissions::from_mode(0o600));
         }
     }
-    Ok(rc_path)
+    Ok(target_path)
+}
+
+fn ensure_dax_bashrc() -> Result<PathBuf, String> {
+    let base_dir = dax_config_dir();
+    ensure_private_dir(&base_dir)?;
+    write_managed_file(&base_dir, "dax_bashrc.sh", BASHRC_SCRIPT)
+}
+
+fn ensure_dax_zdotdir() -> Result<PathBuf, String> {
+    let zdotdir = dax_config_dir().join("zsh");
+    ensure_private_dir(&zdotdir)?;
+    write_managed_file(&zdotdir, ".zshenv", ZSHENV_SCRIPT)?;
+    write_managed_file(&zdotdir, ".zprofile", ZPROFILE_SCRIPT)?;
+    write_managed_file(&zdotdir, ".zshrc", ZSHRC_SCRIPT)?;
+    Ok(zdotdir)
 }
 
 fn parse_head_file(head_path: &Path) -> Option<String> {
@@ -426,12 +716,13 @@ fn parse_head_file(head_path: &Path) -> Option<String> {
     None
 }
 
-/// Converts MSYS paths like `/c/Users/...` into Windows paths `C:\Users\...` when the
-/// input path does not exist verbatim on disk.
+/// Converts MSYS paths like `/c/Users/...` into Windows paths `C:\Users\...` on Windows
+/// when the input path does not exist verbatim on disk.
 fn normalize_fs_path(path: &Path) -> PathBuf {
     if path.exists() {
         return path.to_path_buf();
     }
+    #[cfg(windows)]
     if let Some(s) = path.to_str() {
         if let Some(win) = msys_to_windows_slash(s) {
             return PathBuf::from(win.replace('/', "\\"));
@@ -586,9 +877,6 @@ mod tests {
     fn discover_profiles_order_and_availability() {
         let profiles = discover_profiles();
         assert_eq!(profiles.len(), 3);
-        assert_eq!(profiles[0].kind, ShellKind::GitBash);
-        assert_eq!(profiles[1].kind, ShellKind::PowerShell);
-        assert_eq!(profiles[2].kind, ShellKind::Cmd);
 
         for p in &profiles {
             assert_eq!(p.name, p.kind.display_name());
@@ -602,25 +890,38 @@ mod tests {
             }
         }
 
-        // On Windows, CMD and PowerShell are always available.
         #[cfg(windows)]
         {
+            assert_eq!(profiles[0].kind, ShellKind::GitBash);
+            assert_eq!(profiles[1].kind, ShellKind::PowerShell);
+            assert_eq!(profiles[2].kind, ShellKind::Cmd);
             assert!(profiles[1].available, "PowerShell should be available on Windows");
             assert!(profiles[2].available, "CMD should be available on Windows");
+            if profiles[0].available {
+                assert!(!is_wsl_bash(Path::new(&profiles[0].executable)));
+            }
+
+            let def = default_profile();
+            if profiles[0].available {
+                assert_eq!(def.kind, ShellKind::GitBash);
+            } else if profiles[1].available {
+                assert_eq!(def.kind, ShellKind::PowerShell);
+            } else {
+                assert_eq!(def.kind, ShellKind::Cmd);
+            }
         }
 
-        // If Git Bash is detected, it must not resolve to WSL's System32\bash.exe.
-        if profiles[0].available {
-            assert!(!is_wsl_bash(Path::new(&profiles[0].executable)));
-        }
-
-        let def = default_profile();
-        if profiles[0].available {
-            assert_eq!(def.kind, ShellKind::GitBash);
-        } else if profiles[1].available {
-            assert_eq!(def.kind, ShellKind::PowerShell);
-        } else {
-            assert_eq!(def.kind, ShellKind::Cmd);
+        #[cfg(not(windows))]
+        {
+            assert_eq!(profiles[0].kind, ShellKind::Zsh);
+            assert_eq!(profiles[1].kind, ShellKind::Bash);
+            assert_eq!(profiles[2].kind, ShellKind::Fish);
+            assert!(
+                profiles.iter().any(|p| p.available),
+                "At least one POSIX shell should be available"
+            );
+            let def = default_profile();
+            assert!(def.available);
         }
     }
 
@@ -832,5 +1133,45 @@ mod tests {
             .to_string_lossy();
         assert!(cmd_prompt.contains("9001;user="));
         assert!(cmd_prompt.contains(";ms=0;exit=0;cwd=$P$E\\"));
+
+        // Zsh (macOS / Unix)
+        let zsh_profile = ShellProfile {
+            kind: ShellKind::Zsh,
+            name: "Zsh".to_string(),
+            executable: "/bin/zsh".to_string(),
+            args: vec!["-i".to_string(), "-l".to_string()],
+            available: true,
+        };
+        let zsh_cmd = build_launch_command(&zsh_profile, Some(&cwd)).unwrap();
+        let zsh_argv: Vec<String> = zsh_cmd
+            .get_argv()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(zsh_argv, vec!["/bin/zsh", "-i", "-l"]);
+        let zdotdir = zsh_cmd
+            .get_env("ZDOTDIR")
+            .expect("Zsh should set managed ZDOTDIR");
+        let zshrc = fs::read_to_string(Path::new(zdotdir).join(".zshrc")).unwrap();
+        assert!(zshrc.contains("9001;user="));
+        assert!(zshrc.contains("add-zsh-hook precmd __dax_precmd"));
+
+        // Fish (macOS / Unix)
+        let fish_profile = ShellProfile {
+            kind: ShellKind::Fish,
+            name: "Fish".to_string(),
+            executable: "/opt/homebrew/bin/fish".to_string(),
+            args: vec!["-i".to_string()],
+            available: true,
+        };
+        let fish_cmd = build_launch_command(&fish_profile, Some(&cwd)).unwrap();
+        let fish_argv: Vec<String> = fish_cmd
+            .get_argv()
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(fish_argv[0], "/opt/homebrew/bin/fish");
+        assert!(fish_argv.contains(&"-C".to_string()));
+        assert!(fish_argv.last().unwrap().contains("9001;user="));
     }
 }

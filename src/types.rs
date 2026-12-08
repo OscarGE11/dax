@@ -1,11 +1,14 @@
 //! Shared types and theme palette for daX terminal.
 
-/// Supported Windows shell profiles.
+/// Supported shell profiles across Windows and macOS/Unix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShellKind {
     GitBash,
     PowerShell,
     Cmd,
+    Zsh,
+    Bash,
+    Fish,
 }
 
 impl ShellKind {
@@ -14,6 +17,9 @@ impl ShellKind {
             ShellKind::GitBash => "Git Bash",
             ShellKind::PowerShell => "PowerShell",
             ShellKind::Cmd => "Command Prompt",
+            ShellKind::Zsh => "Zsh",
+            ShellKind::Bash => "Bash",
+            ShellKind::Fish => "Fish",
         }
     }
 
@@ -22,6 +28,9 @@ impl ShellKind {
             ShellKind::GitBash => "bash",
             ShellKind::PowerShell => "pwsh",
             ShellKind::Cmd => "cmd",
+            ShellKind::Zsh => "zsh",
+            ShellKind::Bash => "bash",
+            ShellKind::Fish => "fish",
         }
     }
 }
@@ -49,7 +58,9 @@ pub struct PromptInfo {
 impl Default for PromptInfo {
     fn default() -> Self {
         Self {
-            user: std::env::var("USERNAME").unwrap_or_else(|_| "user".to_string()),
+            user: std::env::var("USERNAME")
+                .or_else(|_| std::env::var("USER"))
+                .unwrap_or_else(|_| "user".to_string()),
             cwd: "~".to_string(),
             duration_ms: 0,
             exit_code: 0,

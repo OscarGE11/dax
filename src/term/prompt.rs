@@ -155,13 +155,13 @@ pub(crate) fn parse_osc_9001_with_home(params: &[&[u8]], home: Option<&str>) -> 
 }
 
 /// Convert an MSYS/Git Bash drive path such as `/c/Users/alice/dev` or `/c` into a Windows path
-/// (`C:\Users\alice\dev` or `C:\`). Non-MSYS paths are returned as-is.
+/// (`C:\Users\alice\dev` or `C:\`) on Windows. On Unix/macOS, returns the path verbatim.
 pub(crate) fn msys_to_windows_path(raw: &str) -> PathBuf {
+    #[cfg(windows)]
     if let Some(converted) = convert_msys_drive_str(raw) {
-        PathBuf::from(converted)
-    } else {
-        PathBuf::from(raw)
+        return PathBuf::from(converted);
     }
+    PathBuf::from(raw)
 }
 
 fn convert_msys_drive_str(raw: &str) -> Option<String> {
@@ -256,6 +256,15 @@ fn collapse_deep_path(path: &str) -> String {
         if parts.len() > 3 {
             let n = parts.len();
             return format!("{drive}/.../{}/{}", parts[n - 2], parts[n - 1]);
+        }
+    }
+
+    // POSIX-rooted path like `/usr/local/share/doc/dax`
+    if let Some(rest) = normalized.strip_prefix('/') {
+        let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
+        if parts.len() > 3 {
+            let n = parts.len();
+            return format!("/.../{}/{}", parts[n - 2], parts[n - 1]);
         }
     }
 

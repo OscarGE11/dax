@@ -165,6 +165,42 @@ pub fn paint_shell_icon(painter: &Painter, center: Pos2, kind: ShellKind) {
                 Color32::WHITE,
             );
         }
+        ShellKind::Zsh => {
+            // Indigo-violet rounded square with crisp `%` prompt glyph
+            let rect = Rect::from_center_size(center, vec2(13.0, 12.0));
+            painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x6D, 0x5A, 0xCD));
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                "%",
+                FontId::monospace(9.5),
+                Color32::WHITE,
+            );
+        }
+        ShellKind::Bash => {
+            // Forest-emerald rounded square with crisp `$` prompt glyph
+            let rect = Rect::from_center_size(center, vec2(13.0, 12.0));
+            painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x2E, 0x7D, 0x5B));
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                "$",
+                FontId::monospace(9.5),
+                Color32::WHITE,
+            );
+        }
+        ShellKind::Fish => {
+            // Teal-blue rounded square with crisp `>` glyph
+            let rect = Rect::from_center_size(center, vec2(13.0, 12.0));
+            painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x1E, 0x88, 0xA8));
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                "><",
+                FontId::monospace(7.5),
+                Color32::WHITE,
+            );
+        }
     }
 }
 

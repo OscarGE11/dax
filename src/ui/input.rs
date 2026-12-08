@@ -18,6 +18,50 @@ pub enum ShortcutAction {
 
 /// Detect daX application-level shortcuts before forwarding keys to the PTY.
 pub fn detect_shortcut(key: Key, modifiers: Modifiers) -> Option<ShortcutAction> {
+    detect_shortcut_for_platform(key, modifiers, cfg!(target_os = "macos"))
+}
+
+/// Platform-parameterized shortcut detection (testable for both macOS and Windows/Linux).
+pub fn detect_shortcut_for_platform(
+    key: Key,
+    modifiers: Modifiers,
+    is_macos: bool,
+) -> Option<ShortcutAction> {
+    if is_macos {
+        // Native macOS Command shortcuts (`Cmd+C`, `Cmd+V`, `Cmd+T`, `Cmd+W`, `Cmd++/-/0`, `Cmd+Shift+[/]`)
+        if modifiers.mac_cmd && !modifiers.alt && !modifiers.ctrl {
+            if modifiers.shift {
+                return match key {
+                    Key::CloseBracket => Some(ShortcutAction::NextTab),
+                    Key::OpenBracket => Some(ShortcutAction::PrevTab),
+                    Key::Plus | Key::Equals => Some(ShortcutAction::ZoomIn),
+                    Key::Minus => Some(ShortcutAction::ZoomOut),
+                    _ => None,
+                };
+            }
+            return match key {
+                Key::C => Some(ShortcutAction::Copy),
+                Key::V => Some(ShortcutAction::Paste),
+                Key::T => Some(ShortcutAction::NewTab),
+                Key::W => Some(ShortcutAction::CloseTab),
+                Key::Plus | Key::Equals => Some(ShortcutAction::ZoomIn),
+                Key::Minus => Some(ShortcutAction::ZoomOut),
+                Key::Num0 => Some(ShortcutAction::ZoomReset),
+                _ => None,
+            };
+        }
+
+        // Ctrl+Tab / Ctrl+Shift+Tab for tab switching on macOS as well
+        if modifiers.ctrl && !modifiers.mac_cmd && !modifiers.alt && key == Key::Tab {
+            return Some(if modifiers.shift {
+                ShortcutAction::PrevTab
+            } else {
+                ShortcutAction::NextTab
+            });
+        }
+        return None;
+    }
+
     let ctrl = modifiers.ctrl || modifiers.command;
     if !ctrl || modifiers.alt {
         return None;
@@ -54,7 +98,7 @@ fn xterm_modifier_param(modifiers: Modifiers) -> Option<u8> {
     if modifiers.alt {
         param += 2;
     }
-    if modifiers.ctrl || modifiers.command {
+    if modifiers.ctrl {
         param += 4;
     }
     if param > 1 {
@@ -118,7 +162,12 @@ fn csi_tilde(code: u8, modifiers: Modifiers) -> Vec<u8> {
 /// Translate a non-text `egui::Key` + `Modifiers` press into VT/ANSI bytes for the PTY.
 /// Printable text input without Ctrl/Alt is handled via `egui::Event::Text` to preserve IME & Unicode.
 pub fn key_to_vt_bytes(key: Key, modifiers: Modifiers) -> Option<Vec<u8>> {
-    let ctrl = modifiers.ctrl || modifiers.command;
+    // Never forward macOS Command shortcuts as raw terminal input.
+    if modifiers.mac_cmd {
+        return None;
+    }
+
+    let ctrl = modifiers.ctrl;
 
     // Ctrl + letter (A..Z -> 0x01..0x1A) and standard Ctrl control codes.
     if ctrl && !modifiers.alt && !modifiers.shift {
@@ -134,7 +183,9 @@ pub fn key_to_vt_bytes(key: Key, modifiers: Modifiers) -> Option<Vec<u8>> {
         }
     }
 
-    // Alt + letter (Meta prefix ESC + ASCII letter), avoiding AltGr (Ctrl+Alt).
+    // Alt + letter (Meta prefix ESC + ASCII letter) on Windows/Linux (avoiding AltGr = Ctrl+Alt).
+    // On macOS, Option is left to the OS input method so international symbols (`@`, `#`, `~`, `{`, `}`) work.
+    #[cfg(not(target_os = "macos"))]
     if modifiers.alt && !ctrl {
         if let Some(idx) = letter_index(key) {
             let ch = if modifiers.shift {
@@ -310,6 +361,7 @@ mod tests {
             key_to_vt_bytes(Key::ArrowLeft, mods(false, false, true)),
             Some(b"\x1b[1;3D".to_vec())
         );
+        #[cfg(not(target_os = "macos"))]
         assert_eq!(
             key_to_vt_bytes(Key::B, mods(false, false, true)),
             Some(vec![0x1B, b'b'])
@@ -319,47 +371,97 @@ mod tests {
     #[test]
     fn detects_app_shortcuts() {
         assert_eq!(
-            detect_shortcut(Key::C, mods(true, true, false)),
+            detect_shortcut_for_platform(Key::C, mods(true, true, false), false),
             Some(ShortcutAction::Copy)
         );
         assert_eq!(
-            detect_shortcut(Key::V, mods(true, true, false)),
+            detect_shortcut_for_platform(Key::V, mods(true, true, false), false),
             Some(ShortcutAction::Paste)
         );
         assert_eq!(
-            detect_shortcut(Key::T, mods(true, true, false)),
+            detect_shortcut_for_platform(Key::T, mods(true, true, false), false),
             Some(ShortcutAction::NewTab)
         );
         assert_eq!(
-            detect_shortcut(Key::W, mods(true, true, false)),
+            detect_shortcut_for_platform(Key::W, mods(true, true, false), false),
             Some(ShortcutAction::CloseTab)
         );
         assert_eq!(
-            detect_shortcut(Key::Tab, mods(true, false, false)),
+            detect_shortcut_for_platform(Key::Tab, mods(true, false, false), false),
             Some(ShortcutAction::NextTab)
         );
         assert_eq!(
-            detect_shortcut(Key::Tab, mods(true, true, false)),
+            detect_shortcut_for_platform(Key::Tab, mods(true, true, false), false),
             Some(ShortcutAction::PrevTab)
         );
         assert_eq!(
-            detect_shortcut(Key::Plus, mods(true, false, false)),
+            detect_shortcut_for_platform(Key::Plus, mods(true, false, false), false),
             Some(ShortcutAction::ZoomIn)
         );
         assert_eq!(
-            detect_shortcut(Key::Equals, mods(true, false, false)),
+            detect_shortcut_for_platform(Key::Equals, mods(true, false, false), false),
             Some(ShortcutAction::ZoomIn)
         );
         assert_eq!(
-            detect_shortcut(Key::Minus, mods(true, false, false)),
+            detect_shortcut_for_platform(Key::Minus, mods(true, false, false), false),
             Some(ShortcutAction::ZoomOut)
         );
         assert_eq!(
-            detect_shortcut(Key::Num0, mods(true, false, false)),
+            detect_shortcut_for_platform(Key::Num0, mods(true, false, false), false),
             Some(ShortcutAction::ZoomReset)
         );
         // Plain Ctrl+C is NOT Copy shortcut (it sends SIGINT)
-        assert_eq!(detect_shortcut(Key::C, mods(true, false, false)), None);
+        assert_eq!(
+            detect_shortcut_for_platform(Key::C, mods(true, false, false), false),
+            None
+        );
+
+        // macOS Command shortcuts + Ctrl+C sending SIGINT
+        let cmd = Modifiers {
+            alt: false,
+            ctrl: false,
+            shift: false,
+            mac_cmd: true,
+            command: true,
+        };
+        let cmd_shift = Modifiers {
+            shift: true,
+            ..cmd
+        };
+        assert_eq!(
+            detect_shortcut_for_platform(Key::C, cmd, true),
+            Some(ShortcutAction::Copy)
+        );
+        assert_eq!(
+            detect_shortcut_for_platform(Key::V, cmd, true),
+            Some(ShortcutAction::Paste)
+        );
+        assert_eq!(
+            detect_shortcut_for_platform(Key::T, cmd, true),
+            Some(ShortcutAction::NewTab)
+        );
+        assert_eq!(
+            detect_shortcut_for_platform(Key::W, cmd, true),
+            Some(ShortcutAction::CloseTab)
+        );
+        assert_eq!(
+            detect_shortcut_for_platform(Key::CloseBracket, cmd_shift, true),
+            Some(ShortcutAction::NextTab)
+        );
+        assert_eq!(
+            detect_shortcut_for_platform(Key::OpenBracket, cmd_shift, true),
+            Some(ShortcutAction::PrevTab)
+        );
+        assert_eq!(key_to_vt_bytes(Key::C, cmd), None);
+        let mac_ctrl = Modifiers {
+            alt: false,
+            ctrl: true,
+            shift: false,
+            mac_cmd: false,
+            command: false,
+        };
+        assert_eq!(detect_shortcut_for_platform(Key::C, mac_ctrl, true), None);
+        assert_eq!(key_to_vt_bytes(Key::C, mac_ctrl), Some(vec![0x03]));
     }
 
     #[test]

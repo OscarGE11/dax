@@ -259,17 +259,18 @@ impl DaxApp {
 
         for event in events {
             match event {
-                // `egui-winit` intercepts both Ctrl+C and Ctrl+Shift+C as `Event::Copy`.
-                // Ctrl+Shift+C copies selection; plain Ctrl+C sends SIGINT (`\x03`) to the shell.
+                // On macOS, `Event::Copy` comes from `Cmd+C` (never `Ctrl+C`).
+                // On Windows/Linux, `egui-winit` maps both Ctrl+C and Ctrl+Shift+C to `Event::Copy`,
+                // so Ctrl+Shift+C copies selection while plain Ctrl+C sends SIGINT (`\x03`).
                 Event::Copy => {
-                    if global_mods.shift {
+                    if cfg!(target_os = "macos") || global_mods.shift {
                         self.copy_active_selection();
                     } else if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                         tab.write_to_pty(&[0x03], now);
                     }
                 }
                 Event::Cut => {
-                    if !global_mods.shift {
+                    if !cfg!(target_os = "macos") && !global_mods.shift {
                         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                             tab.write_to_pty(&[0x18], now);
                         }
@@ -279,10 +280,11 @@ impl DaxApp {
                     self.paste_into_active(Some(&text), now);
                 }
                 Event::Text(text) => {
-                    // Forward printable UTF-8 text (including AltGr combos where ctrl && alt),
-                    // skipping Ctrl-only control chars already handled by `Event::Key`.
-                    let ctrl_without_alt = (global_mods.ctrl || global_mods.command) && !global_mods.alt;
-                    if !ctrl_without_alt
+                    // Forward printable UTF-8 text (including AltGr on Windows and Option symbols on macOS),
+                    // skipping Ctrl-only control chars and macOS Cmd shortcuts.
+                    let ctrl_without_alt = global_mods.ctrl && !global_mods.alt;
+                    if !global_mods.mac_cmd
+                        && !ctrl_without_alt
                         && !text.is_empty()
                         && !text.chars().all(char::is_control)
                     {
@@ -442,16 +444,30 @@ impl eframe::App for DaxApp {
     }
 }
 
-/// Load crisp Windows system monospace (`Cascadia Mono` / `Consolas`) and UI (`Segoe UI`) fonts
-/// with graceful fallback to egui's built-in fonts.
+/// Load crisp OS system monospace and UI fonts with graceful fallback to egui's built-in fonts.
 fn configure_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 
-    let mono_candidates = [
+    #[cfg(windows)]
+    let mono_candidates: &[&str] = &[
         r"C:\Windows\Fonts\CascadiaMono.ttf",
         r"C:\Windows\Fonts\CascadiaCode.ttf",
         r"C:\Windows\Fonts\consola.ttf",
     ];
+    #[cfg(target_os = "macos")]
+    let mono_candidates: &[&str] = &[
+        "/System/Library/Fonts/SFNSMono.ttf",
+        "/System/Library/Fonts/Monaco.ttf",
+        "/System/Library/Fonts/Supplemental/Andale Mono.ttf",
+        "/System/Library/Fonts/Supplemental/Courier New.ttf",
+    ];
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mono_candidates: &[&str] = &[
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
+    ];
+
     for path in mono_candidates {
         if let Ok(bytes) = std::fs::read(path) {
             fonts
@@ -464,12 +480,28 @@ fn configure_fonts(ctx: &egui::Context) {
         }
     }
 
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
-        fonts
-            .font_data
-            .insert("dax_ui".to_owned(), Arc::new(FontData::from_owned(bytes)));
-        if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
-            family.insert(0, "dax_ui".to_owned());
+    #[cfg(windows)]
+    let ui_candidates: &[&str] = &[r"C:\Windows\Fonts\segoeui.ttf"];
+    #[cfg(target_os = "macos")]
+    let ui_candidates: &[&str] = &[
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+    ];
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let ui_candidates: &[&str] = &[
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ];
+
+    for path in ui_candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts
+                .font_data
+                .insert("dax_ui".to_owned(), Arc::new(FontData::from_owned(bytes)));
+            if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
+                family.insert(0, "dax_ui".to_owned());
+            }
+            break;
         }
     }
 

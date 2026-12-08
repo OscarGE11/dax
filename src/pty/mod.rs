@@ -205,6 +205,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use std::time::{Duration, Instant};
 
+    #[cfg(windows)]
     #[test]
     fn pty_session_spawns_reads_writes_resizes_and_kills() {
         let profiles = discover_profiles();
@@ -344,6 +345,66 @@ mod tests {
         assert!(
             collected.contains("DAX_PWSH_OK"),
             "Expected DAX_PWSH_OK marker, got: {collected:?}"
+        );
+
+        session.kill();
+        assert!(!session.is_alive());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pty_session_unix_shell_emits_osc_9001() {
+        let profiles = discover_profiles();
+        let shell_profile = profiles
+            .into_iter()
+            .find(|p| (p.kind == ShellKind::Zsh || p.kind == ShellKind::Bash) && p.available)
+            .expect("Zsh or Bash should be available on macOS/Unix");
+
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_clone = Arc::clone(&hits);
+
+        let mut session = PtySession::spawn(&shell_profile, 100, 30, None, move || {
+            hits_clone.fetch_add(1, Ordering::SeqCst);
+        })
+        .expect("Unix PtySession::spawn failed");
+
+        assert!(session.is_alive());
+        session.resize(120, 40).expect("resize failed");
+        session
+            .write_bytes(b"false\necho DAX_UNIX_OK\n")
+            .expect("write_bytes failed");
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let mut collected = String::new();
+        while Instant::now() < deadline {
+            let chunk = session.try_read_all();
+            if !chunk.is_empty() {
+                collected.push_str(&String::from_utf8_lossy(&chunk));
+                if collected.contains("9001;user=")
+                    && collected.contains(";exit=1")
+                    && collected.contains("DAX_UNIX_OK")
+                {
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        assert!(
+            hits.load(Ordering::SeqCst) > 0,
+            "on_data callback should have fired"
+        );
+        assert!(
+            collected.contains("9001;user="),
+            "Expected Unix OSC 9001 prompt in output, got: {collected:?}"
+        );
+        assert!(
+            collected.contains(";exit=1"),
+            "Expected exit=1 after `false`, got: {collected:?}"
+        );
+        assert!(
+            collected.contains("DAX_UNIX_OK"),
+            "Expected DAX_UNIX_OK marker in output, got: {collected:?}"
         );
 
         session.kill();
