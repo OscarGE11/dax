@@ -99,6 +99,7 @@ pub fn show_terminal_view(
     last_input_time: f64,
     interaction: &mut ViewportInteractionState,
     allow_pointer_interaction: bool,
+    corner_radius: u8,
 ) -> TerminalViewOutput {
     let mut output = TerminalViewOutput::default();
 
@@ -109,8 +110,17 @@ pub fn show_terminal_view(
     );
     let painter = ui.painter_at(viewport_rect);
 
-    // Dark terminal canvas background
-    painter.rect_filled(viewport_rect, CornerRadius::ZERO, color32(theme::BG_MAIN));
+    // Dark terminal canvas background with rounded bottom corners when unmaximized
+    painter.rect_filled(
+        viewport_rect,
+        CornerRadius {
+            nw: 0,
+            ne: 0,
+            sw: corner_radius,
+            se: corner_radius,
+        },
+        color32(theme::BG_MAIN),
+    );
 
     // Measure monospace cell metrics accurately
     let font_id = FontId::monospace(font_size);
@@ -318,7 +328,9 @@ pub fn show_terminal_view(
                 let x_off = row_x_offsets[cur_row];
                 let cx = grid_origin.x + x_off + cur_col as f32 * char_width;
                 let cy = grid_origin.y + cur_row as f32 * row_height + 2.0;
-                let cursor_rect = Rect::from_min_size(pos2(cx, cy), vec2(2.4, (row_height - 4.0).max(8.0)));
+                let cursor_w = (char_width * 0.72).clamp(5.0, 9.0);
+                let cursor_rect =
+                    Rect::from_min_size(pos2(cx, cy), vec2(cursor_w, (row_height - 4.0).max(8.0)));
                 painter.rect_filled(cursor_rect, CornerRadius::same(1), color32(theme::CURSOR_COLOR));
             }
 

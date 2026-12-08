@@ -19,6 +19,7 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("daX")
         .with_decorations(false)
+        .with_transparent(true)
         .with_inner_size([1120.0, 680.0])
         .with_min_inner_size([520.0, 320.0]);
 

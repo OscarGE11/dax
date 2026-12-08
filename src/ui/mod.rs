@@ -8,8 +8,8 @@ pub mod titlebar;
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, CornerRadius, Event, FontData, FontDefinitions, FontFamily, Id, LayerId, Margin, Order,
-    Stroke, StrokeKind, ViewportCommand,
+    self, Color32, CornerRadius, Event, FontData, FontDefinitions, FontFamily, Id, LayerId, Margin,
+    Order, Stroke, StrokeKind, ViewportCommand,
 };
 
 use crate::pty::PtySession;
@@ -321,6 +321,10 @@ impl Drop for DaxApp {
 }
 
 impl eframe::App for DaxApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // 1. Drain live PTY output across all tabs
         self.poll_ptys(ctx);
@@ -329,6 +333,7 @@ impl eframe::App for DaxApp {
         }
 
         let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let corner_radius: u8 = if is_maximized { 0 } else { 12 };
 
         // 2. Borderless window edge resizing
         let edge_resize_started = handle_window_edge_resize(ctx, is_maximized);
@@ -356,7 +361,7 @@ impl eframe::App for DaxApp {
         let mut titlebar_actions = titlebar::TitlebarActions::default();
         egui::TopBottomPanel::top("dax_titlebar")
             .exact_height(TITLEBAR_HEIGHT)
-            .frame(egui::Frame::NONE.fill(color32(theme::BG_TITLEBAR)).inner_margin(Margin::ZERO))
+            .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT).inner_margin(Margin::ZERO))
             .show(ctx, |ui| {
                 titlebar_actions = show_titlebar(
                     ctx,
@@ -365,6 +370,7 @@ impl eframe::App for DaxApp {
                     &self.profiles,
                     &mut self.profile_menu_open,
                     is_maximized,
+                    corner_radius,
                 );
             });
 
@@ -392,7 +398,7 @@ impl eframe::App for DaxApp {
         let mut paste_requested = false;
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(color32(theme::BG_MAIN)).inner_margin(Margin::ZERO))
+            .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT).inner_margin(Margin::ZERO))
             .show(ctx, |ui| {
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                     let view_out = show_terminal_view(
@@ -404,6 +410,7 @@ impl eframe::App for DaxApp {
                         tab.last_input_time,
                         &mut self.viewport_interaction,
                         allow_pointer,
+                        corner_radius,
                     );
 
                     if let Some((cols, rows)) = view_out.resized_to {
@@ -426,7 +433,7 @@ impl eframe::App for DaxApp {
                 ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("dax_window_border")));
             fg_painter.rect_stroke(
                 ctx.screen_rect(),
-                CornerRadius::ZERO,
+                CornerRadius::same(corner_radius),
                 Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
                 StrokeKind::Inside,
             );
@@ -470,7 +477,7 @@ fn configure_fonts(ctx: &egui::Context) {
 
 fn configure_visuals(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
-    visuals.panel_fill = color32(theme::BG_MAIN);
+    visuals.panel_fill = Color32::TRANSPARENT;
     visuals.window_fill = color32(theme::BG_MAIN);
     visuals.extreme_bg_color = color32(theme::BG_TITLEBAR);
     visuals.override_text_color = Some(color32(theme::FG_DEFAULT));

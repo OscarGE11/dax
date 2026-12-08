@@ -2,7 +2,7 @@
 //! window controls, and borderless edge-resize support.
 
 use eframe::egui::{
-    self, Align2, Area, Color32, CornerRadius, CursorIcon, FontId, Id, Order, Painter,
+    self, Align2, Area, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Id, Order, Painter,
     PointerButton, Pos2, Rect, ResizeDirection, Sense, Shape, Stroke, StrokeKind, Vec2,
     ViewportCommand, pos2, vec2,
 };
@@ -168,6 +168,60 @@ pub fn paint_shell_icon(painter: &Painter, center: Pos2, kind: ShellKind) {
     }
 }
 
+/// Paint the mini daX brand mark (`18x18` rounded dark badge with blue offset shadow & `>_` + `daX`).
+fn paint_brand_badge(painter: &Painter, bar_rect: Rect) {
+    let accent_blue = color32(theme::DAX_ACCENT_BLUE);
+    let badge_dark = Color32::from_rgb(0x13, 0x1A, 0x26);
+    let icon_center = pos2(bar_rect.left() + 21.0, bar_rect.center().y);
+
+    // Offset electric-blue shadow layer (1.5px bottom-right)
+    let shadow_rect = Rect::from_center_size(
+        pos2(icon_center.x + 1.5, icon_center.y + 1.5),
+        vec2(18.0, 18.0),
+    );
+    painter.rect_filled(shadow_rect, CornerRadius::same(4), accent_blue);
+
+    // Dark navy foreground rounded square
+    let badge_rect = Rect::from_center_size(icon_center, vec2(18.0, 18.0));
+    painter.rect_filled(badge_rect, CornerRadius::same(4), badge_dark);
+
+    // Crisp `>_` glyph inside the 18x18 icon
+    let s = Stroke::new(1.5_f32, accent_blue);
+    painter.line_segment(
+        [pos2(icon_center.x - 4.6, icon_center.y - 3.2), pos2(icon_center.x - 1.0, icon_center.y)],
+        s,
+    );
+    painter.line_segment(
+        [pos2(icon_center.x - 4.6, icon_center.y + 3.2), pos2(icon_center.x - 1.0, icon_center.y)],
+        s,
+    );
+    painter.line_segment(
+        [pos2(icon_center.x + 0.6, icon_center.y + 3.2), pos2(icon_center.x + 4.8, icon_center.y + 3.2)],
+        Stroke::new(1.6_f32, accent_blue),
+    );
+
+    // `da` (white) + `X` (electric blue) wordmark
+    let word_font = FontId::new(14.5, FontFamily::Proportional);
+    let da_galley = painter.layout_no_wrap("da".to_owned(), word_font.clone(), Color32::WHITE);
+    let x_galley = painter.layout_no_wrap("X".to_owned(), word_font, accent_blue);
+    let word_x = badge_rect.right() + 7.5;
+    let da_y = bar_rect.center().y - da_galley.size().y * 0.5;
+    let x_y = bar_rect.center().y - x_galley.size().y * 0.5;
+    let da_w = da_galley.size().x;
+    painter.galley(pos2(word_x, da_y), da_galley, Color32::WHITE);
+    painter.galley(pos2(word_x + da_w, x_y), x_galley, accent_blue);
+
+    // Subtle vertical divider separating brand mark from tabs
+    let div_x = bar_rect.left() + 74.0;
+    painter.line_segment(
+        [
+            pos2(div_x, bar_rect.top() + 9.0),
+            pos2(div_x, bar_rect.bottom() - 9.0),
+        ],
+        Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
+    );
+}
+
 /// Render the custom integrated dark title/tab bar and optional profile selector popup.
 pub fn show_titlebar(
     ctx: &egui::Context,
@@ -176,6 +230,7 @@ pub fn show_titlebar(
     profiles: &[ShellProfile],
     profile_menu_open: &mut bool,
     is_maximized: bool,
+    corner_radius: u8,
 ) -> TitlebarActions {
     let mut actions = TitlebarActions::default();
 
@@ -185,8 +240,27 @@ pub fn show_titlebar(
     );
     let painter = ui.painter_at(bar_rect);
 
-    // Titlebar background
-    painter.rect_filled(bar_rect, CornerRadius::ZERO, color32(theme::BG_TITLEBAR));
+    // Titlebar background with rounded top corners when unmaximized
+    let top_rounding = CornerRadius {
+        nw: corner_radius,
+        ne: corner_radius,
+        sw: 0,
+        se: 0,
+    };
+    painter.rect_filled(bar_rect, top_rounding, color32(theme::BG_TITLEBAR));
+
+    // daX brand badge on the far left (also draggable to move window)
+    paint_brand_badge(&painter, bar_rect);
+    let brand_rect = Rect::from_min_max(
+        bar_rect.min,
+        pos2((bar_rect.left() + 78.0).min(bar_rect.right()), bar_rect.bottom()),
+    );
+    let brand_resp = ui.interact(brand_rect, Id::new("dax_brand_drag"), Sense::click_and_drag());
+    if brand_resp.double_clicked() {
+        ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
+    } else if brand_resp.drag_started_by(PointerButton::Primary) {
+        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+    }
 
     // Bottom subtle separator line (drawn before active tab so active tab sits seamlessly on top)
     painter.line_segment(
@@ -204,7 +278,7 @@ pub fn show_titlebar(
     // Reserve space for `+` and `v` buttons plus minimum draggable gap
     let new_btn_group_w = 56.0;
     let min_drag_gap = 48.0;
-    let tabs_left = bar_rect.left() + 8.0;
+    let tabs_left = bar_rect.left() + 82.0;
     let tab_gap = 2.0;
     let max_tabs_area_w = (controls_left - tabs_left - new_btn_group_w - min_drag_gap).max(48.0);
     let tab_count = tabs.len().max(1);
@@ -471,9 +545,18 @@ pub fn show_titlebar(
         ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
     }
 
-    // Close (`×` with Windows red hover)
+    // Close (`×` with Windows red hover clipped to the top-right window corner)
     if cls_resp.hovered() {
-        painter.rect_filled(cls_rect, CornerRadius::ZERO, Color32::from_rgb(0xC4, 0x2B, 0x1C));
+        painter.rect_filled(
+            cls_rect,
+            CornerRadius {
+                nw: 0,
+                ne: corner_radius,
+                sw: 0,
+                se: 0,
+            },
+            Color32::from_rgb(0xC4, 0x2B, 0x1C),
+        );
     }
     let cc = cls_rect.center();
     let cd = 4.6;
@@ -510,9 +593,9 @@ pub fn show_titlebar(
             .fixed_pos(menu_pos)
             .show(ctx, |ui| {
                 let frame = egui::Frame::NONE
-                    .fill(Color32::from_rgb(0x20, 0x23, 0x2B))
+                    .fill(color32(theme::BG_TITLEBAR))
                     .stroke(Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)))
-                    .corner_radius(CornerRadius::same(6))
+                    .corner_radius(CornerRadius::same(8))
                     .inner_margin(egui::Margin::same(5));
 
                 frame.show(ui, |ui| {

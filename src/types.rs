@@ -72,28 +72,29 @@ impl RgbColor {
     }
 }
 
-/// daX visual palette matching the dark reference screenshot.
+/// daX visual palette matching the dark rounded UI and two-pill prompt design.
 pub mod theme {
     use super::RgbColor;
 
     // Window & chrome
-    pub const BG_MAIN: RgbColor = RgbColor::new(0x24, 0x27, 0x30);
-    pub const BG_TITLEBAR: RgbColor = RgbColor::new(0x1B, 0x1D, 0x24);
-    pub const BG_TAB_ACTIVE: RgbColor = RgbColor::new(0x28, 0x2C, 0x34);
-    pub const BG_TAB_HOVER: RgbColor = RgbColor::new(0x2E, 0x33, 0x3E);
-    pub const BORDER_SUBTLE: RgbColor = RgbColor::new(0x35, 0x3A, 0x47);
-    pub const FG_DEFAULT: RgbColor = RgbColor::new(0xDC, 0xE0, 0xE8);
-    pub const FG_MUTED: RgbColor = RgbColor::new(0x8E, 0x95, 0xA8);
-    pub const CURSOR_COLOR: RgbColor = RgbColor::new(0xDC, 0xE0, 0xE8);
-    pub const SELECTION_BG: RgbColor = RgbColor::new(0x3E, 0x4B, 0x63);
+    pub const BG_MAIN: RgbColor = RgbColor::new(0x0F, 0x11, 0x1A);
+    pub const BG_TITLEBAR: RgbColor = RgbColor::new(0x14, 0x17, 0x20);
+    pub const BG_TAB_ACTIVE: RgbColor = RgbColor::new(0x1D, 0x21, 0x2E);
+    pub const BG_TAB_HOVER: RgbColor = RgbColor::new(0x22, 0x27, 0x36);
+    pub const BORDER_SUBTLE: RgbColor = RgbColor::new(0x25, 0x2A, 0x38);
+    pub const FG_DEFAULT: RgbColor = RgbColor::new(0xE6, 0xEA, 0xF2);
+    pub const FG_MUTED: RgbColor = RgbColor::new(0x8B, 0x93, 0xA7);
+    pub const CURSOR_COLOR: RgbColor = RgbColor::new(0xF2, 0xF4, 0xF8);
+    pub const SELECTION_BG: RgbColor = RgbColor::new(0x2E, 0x3B, 0x57);
+    pub const DAX_ACCENT_BLUE: RgbColor = RgbColor::new(0x0A, 0x78, 0xFF);
 
-    // Powerline prompt pills
-    pub const PILL_USER_BG: RgbColor = RgbColor::new(0xB8, 0x84, 0xE6); // lavender purple
-    pub const PILL_CWD_BG: RgbColor = RgbColor::new(0xE8, 0x4D, 0x8A); // hot pink
-    pub const PILL_TIME_BG: RgbColor = RgbColor::new(0x7C, 0x7D, 0x96); // slate lavender
-    pub const PILL_STATUS_OK_BG: RgbColor = RgbColor::new(0x0E, 0x8F, 0x85); // teal
-    pub const PILL_STATUS_ERR_BG: RgbColor = RgbColor::new(0xD9, 0x53, 0x6F); // soft crimson
-    pub const PILL_FG: RgbColor = RgbColor::new(0xFF, 0xFF, 0xFF);
+    // Prompt pills (CWD capsule + chevron separator + optional Git branch capsule)
+    pub const PILL_CWD_BG: RgbColor = RgbColor::new(0x5E, 0x54, 0xA4); // muted indigo/purple
+    pub const PILL_GIT_BG: RgbColor = RgbColor::new(0x23, 0x7A, 0x63); // emerald-teal
+    pub const PILL_CHEVRON_OK: RgbColor = RgbColor::new(0x76, 0x7E, 0x94); // subtle gray `>`
+    pub const PILL_CHEVRON_ERR: RgbColor = RgbColor::new(0xE0, 0x6C, 0x75); // soft red `>` on error
+    pub const PILL_STATUS_ERR_BG: RgbColor = RgbColor::new(0xD9, 0x53, 0x6F); // spawn error accent
+    pub const PILL_FG: RgbColor = RgbColor::new(0xF4, 0xF6, 0xFA);
 
     // 16 ANSI colors (One Dark / modern dark palette)
     pub const ANSI_16: [RgbColor; 16] = [
