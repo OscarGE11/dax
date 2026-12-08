@@ -55,7 +55,7 @@ __dax_prompt_cmd() {
     __dax_in_cmd=0
   fi
   local u=\"${USER:-${USERNAME:-user}}\"
-  printf '\\033]9001;user=%s;cwd=%s;ms=%s;exit=%s\\007' \"$u\" \"$PWD\" \"$dur\" \"$exit_code\"
+  printf '\\033]9001;user=%s;ms=%s;exit=%s;cwd=%s\\007' \"$u\" \"$dur\" \"$exit_code\" \"$PWD\"
   __dax_in_prompt=0
 }
 
@@ -79,12 +79,9 @@ $ms=[int64][Math]::Max(0,($h.EndExecutionTime-$h.StartExecutionTime).TotalMillis
 }; \
 $u=$env:USERNAME; if(-not $u){$u='user'}; \
 $p=(Get-Location).Path; \
-[Console]::Write(([string][char]27)+']9001;user='+$u+';cwd='+$p+';ms='+$ms+';exit='+$ec+([char]7)); \
+[Console]::Write(([string][char]27)+']9001;user='+$u+';ms='+$ms+';exit='+$ec+';cwd='+$p+([char]7)); \
 return ' ' \
 }";
-
-/// CMD `PROMPT` string using `$E` (ESC) and ST terminator `$E\`.
-const CMD_PROMPT_SPEC: &str = "$E]9001;user=%USERNAME%;cwd=$P;ms=0;exit=0$E\\";
 
 /// Discover available Windows shell profiles in priority order: `GitBash`, `PowerShell`, `Cmd`.
 pub fn discover_profiles() -> Vec<ShellProfile> {
@@ -205,9 +202,11 @@ pub fn build_launch_command(
             cmd.arg(PWSH_PROMPT_SCRIPT);
         }
         ShellKind::Cmd => {
-            cmd.arg("/K");
-            cmd.arg("prompt");
-            cmd.arg(CMD_PROMPT_SPEC);
+            let user = std::env::var("USERNAME")
+                .unwrap_or_else(|_| "user".to_string())
+                .replace([';', '$', '\r', '\n'], "");
+            let prompt_val = format!("$E]9001;user={user};ms=0;exit=0;cwd=$P$E\\");
+            cmd.env("PROMPT", prompt_val);
         }
     }
 
@@ -340,14 +339,31 @@ fn find_in_path(exe_name: &str, predicate: impl Fn(&Path) -> bool) -> Option<Pat
 }
 
 fn ensure_dax_bashrc() -> Result<PathBuf, String> {
-    let rc_path = std::env::temp_dir().join("dax_bashrc.sh");
+    let base_dir = std::env::var_os("LOCALAPPDATA")
+        .map(|d| PathBuf::from(d).join("daX"))
+        .unwrap_or_else(std::env::temp_dir);
+    fs::create_dir_all(&base_dir)
+        .map_err(|e| format!("Failed to create '{}': {e}", base_dir.display()))?;
+
+    let rc_path = base_dir.join("dax_bashrc.sh");
     let already_current = fs::read_to_string(&rc_path)
         .map(|existing| existing == BASHRC_SCRIPT)
         .unwrap_or(false);
 
     if !already_current {
-        fs::write(&rc_path, BASHRC_SCRIPT)
-            .map_err(|e| format!("Failed to write '{}': {e}", rc_path.display()))?;
+        let tmp_name = format!("dax_bashrc.{}.tmp", std::process::id());
+        let tmp_path = base_dir.join(tmp_name);
+        fs::write(&tmp_path, BASHRC_SCRIPT)
+            .map_err(|e| format!("Failed to write '{}': {e}", tmp_path.display()))?;
+        if fs::rename(&tmp_path, &rc_path).is_err() {
+            // On Windows, rename fails if target already exists; fall back to atomic-ish replace.
+            let _ = fs::remove_file(&rc_path);
+            fs::rename(&tmp_path, &rc_path).or_else(|_| {
+                let _ = fs::remove_file(&tmp_path);
+                fs::write(&rc_path, BASHRC_SCRIPT)
+            })
+            .map_err(|e| format!("Failed to update '{}': {e}", rc_path.display()))?;
+        }
     }
     Ok(rc_path)
 }
@@ -772,9 +788,12 @@ mod tests {
             .iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(cmd_argv[0], "cmd.exe");
-        assert_eq!(cmd_argv[1], "/K");
-        assert_eq!(cmd_argv[2], "prompt");
-        assert!(cmd_argv[3].contains("9001;user=%USERNAME%;cwd=$P;ms=0;exit=0$E\\"));
+        assert_eq!(cmd_argv, vec!["cmd.exe"]);
+        let cmd_prompt = cmd_builder
+            .get_env("PROMPT")
+            .expect("CMD should set PROMPT env var")
+            .to_string_lossy();
+        assert!(cmd_prompt.contains("9001;user="));
+        assert!(cmd_prompt.contains(";ms=0;exit=0;cwd=$P$E\\"));
     }
 }

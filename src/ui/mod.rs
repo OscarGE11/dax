@@ -86,6 +86,7 @@ pub struct DaxApp {
 impl DaxApp {
     /// Initialize fonts, dark theme visuals, discovered shell profiles, and the first terminal tab.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         configure_fonts(&cc.egui_ctx);
         configure_visuals(&cc.egui_ctx);
 

@@ -531,6 +531,9 @@ impl Perform for TerminalCore {
                 match mode {
                     0 => {
                         // Cursor to end of screen
+                        if self.cursor_col == 0 {
+                            self.screen[self.cursor_row].prompt = None;
+                        }
                         for cell in &mut self.screen[self.cursor_row].cells[self.cursor_col..] {
                             *cell = blank;
                         }
@@ -544,6 +547,9 @@ impl Perform for TerminalCore {
                             self.screen[r] = self.blank_row();
                         }
                         let end = (self.cursor_col + 1).min(self.cols);
+                        if end >= self.cols {
+                            self.screen[self.cursor_row].prompt = None;
+                        }
                         for cell in &mut self.screen[self.cursor_row].cells[..end] {
                             *cell = blank;
                         }
@@ -743,7 +749,14 @@ impl Perform for TerminalCore {
                         .iter()
                         .map(|p| String::from_utf8_lossy(p).into_owned())
                         .collect();
-                    let title = parts.join(";");
+                    let mut title = parts.join(";");
+                    if title.len() > 256 {
+                        let mut end = 256;
+                        while end > 0 && !title.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        title.truncate(end);
+                    }
                     if title.is_empty() {
                         self.title = None;
                     } else {

@@ -11,6 +11,9 @@ use portable_pty::{native_pty_system, Child, MasterPty, PtySize};
 use crate::shell::build_launch_command;
 use crate::types::ShellProfile;
 
+/// Maximum buffered PTY output bytes before draining oldest data (prevents unbounded growth).
+const MAX_PTY_BUFFER_BYTES: usize = 8 * 1024 * 1024;
+
 /// Active PTY session backed by Windows ConPTY (via `portable-pty`).
 pub struct PtySession {
     master: Option<Box<dyn MasterPty + Send>>,
@@ -46,7 +49,7 @@ impl PtySession {
             .map_err(|e| format!("Failed to open PTY: {e}"))?;
 
         let cmd = build_launch_command(profile, cwd)?;
-        let child = pair
+        let mut child = pair
             .slave
             .spawn_command(cmd)
             .map_err(|e| format!("Failed to spawn '{}': {e}", profile.executable))?;
@@ -54,14 +57,20 @@ impl PtySession {
         // Drop the slave side in the parent so EOF is observed promptly when the child exits.
         drop(pair.slave);
 
-        let mut reader = pair
-            .master
-            .try_clone_reader()
-            .map_err(|e| format!("Failed to clone PTY reader: {e}"))?;
-        let writer = pair
-            .master
-            .take_writer()
-            .map_err(|e| format!("Failed to acquire PTY writer: {e}"))?;
+        let mut reader = match pair.master.try_clone_reader() {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("Failed to clone PTY reader: {e}"));
+            }
+        };
+        let writer = match pair.master.take_writer() {
+            Ok(w) => w,
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("Failed to acquire PTY writer: {e}"));
+            }
+        };
 
         let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
         let alive = Arc::new(AtomicBool::new(true));
@@ -69,7 +78,7 @@ impl PtySession {
         let buf_clone = Arc::clone(&buffer);
         let alive_clone = Arc::clone(&alive);
 
-        let reader_thread = thread::Builder::new()
+        let reader_thread = match thread::Builder::new()
             .name(format!("dax-pty-reader-{}", profile.kind.short_label()))
             .spawn(move || {
                 let mut chunk = [0u8; 8192];
@@ -85,6 +94,10 @@ impl PtySession {
                                 let mut guard =
                                     buf_clone.lock().unwrap_or_else(|e| e.into_inner());
                                 guard.extend_from_slice(&chunk[..n]);
+                                if guard.len() > MAX_PTY_BUFFER_BYTES {
+                                    let excess = guard.len() - MAX_PTY_BUFFER_BYTES;
+                                    guard.drain(..excess);
+                                }
                             }
                             on_data();
                         }
@@ -96,8 +109,13 @@ impl PtySession {
                         }
                     }
                 }
-            })
-            .map_err(|e| format!("Failed to spawn PTY reader thread: {e}"))?;
+            }) {
+            Ok(handle) => handle,
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("Failed to spawn PTY reader thread: {e}"));
+            }
+        };
 
         Ok(Self {
             master: Some(pair.master),

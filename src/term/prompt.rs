@@ -1,9 +1,45 @@
 //! OSC 9001 native daX prompt parsing, path normalization, and fast pure-Rust `.git/HEAD` reader.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use crate::types::PromptInfo;
+
+const MAX_OSC_FIELD_BYTES: usize = 256;
+const MAX_GIT_FILE_BYTES: u64 = 4096;
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
+
+/// Only allow safe local disk paths (e.g. `C:\...`), rejecting Windows UNC (`\\server\share`),
+/// verbatim (`\\?\`), and device (`\\.\`) paths to prevent outbound SMB probes and UI freezes.
+fn is_safe_local_disk_path(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    if raw.starts_with(r"\\") || raw.starts_with("//") {
+        return false;
+    }
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => matches!(prefix.kind(), Prefix::Disk(_)),
+        Some(Component::RootDir) => !cfg!(windows),
+        _ => false,
+    }
+}
+
+fn read_small_file_to_string(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut buf = String::new();
+    file.take(MAX_GIT_FILE_BYTES).read_to_string(&mut buf).ok()?;
+    Some(buf)
+}
 
 /// Parse the parameters of an OSC `9001` sequence (`params` excludes the leading `9001`).
 ///
@@ -27,20 +63,26 @@ pub(crate) fn parse_osc_9001_with_home(params: &[&[u8]], home: Option<&str>) -> 
     let mut exit_code: i32 = 0;
     let mut git_branch: Option<String> = None;
 
+    let mut in_cwd = false;
     for slice in params {
         let chunk = String::from_utf8_lossy(slice);
         for part in chunk.split(';') {
             if let Some((key, val)) = part.split_once('=') {
                 match key.trim() {
                     "user" => {
+                        in_cwd = false;
                         if !val.is_empty() {
-                            user = Some(val.to_string());
+                            user = Some(truncate_utf8(val, MAX_OSC_FIELD_BYTES));
                         }
+                        continue;
                     }
                     "cwd" => {
-                        raw_cwd = Some(val.to_string());
+                        in_cwd = true;
+                        raw_cwd = Some(truncate_utf8(val, MAX_OSC_FIELD_BYTES * 2));
+                        continue;
                     }
                     "ms" => {
+                        in_cwd = false;
                         let trimmed = val.trim();
                         if let Ok(ms) = trimmed.parse::<u64>() {
                             duration_ms = ms;
@@ -49,19 +91,34 @@ pub(crate) fn parse_osc_9001_with_home(params: &[&[u8]], home: Option<&str>) -> 
                                 duration_ms = f.round() as u64;
                             }
                         }
+                        continue;
                     }
                     "exit" => {
+                        in_cwd = false;
                         if let Ok(code) = val.trim().parse::<i32>() {
                             exit_code = code;
                         }
+                        continue;
                     }
                     "git" => {
+                        in_cwd = false;
                         let trimmed = val.trim();
                         if !trimmed.is_empty() {
-                            git_branch = Some(trimmed.to_string());
+                            git_branch = Some(truncate_utf8(trimmed, MAX_OSC_FIELD_BYTES));
                         }
+                        continue;
                     }
                     _ => {}
+                }
+            }
+            // If `cwd=` is the final field and the directory name itself contained `;`, rejoin it.
+            if in_cwd {
+                if let Some(ref mut existing) = raw_cwd {
+                    existing.push(';');
+                    existing.push_str(part);
+                    if existing.len() > MAX_OSC_FIELD_BYTES * 2 {
+                        *existing = truncate_utf8(existing, MAX_OSC_FIELD_BYTES * 2);
+                    }
                 }
             }
         }
@@ -84,11 +141,11 @@ pub(crate) fn parse_osc_9001_with_home(params: &[&[u8]], home: Option<&str>) -> 
     }
 
     PromptInfo {
-        user: resolved_user,
-        cwd: display_cwd,
+        user: truncate_utf8(&resolved_user, MAX_OSC_FIELD_BYTES),
+        cwd: truncate_utf8(&display_cwd, MAX_OSC_FIELD_BYTES),
         duration_ms,
         exit_code,
-        git_branch,
+        git_branch: git_branch.map(|b| truncate_utf8(&b, MAX_OSC_FIELD_BYTES)),
     }
 }
 
@@ -165,12 +222,39 @@ pub(crate) fn shorten_cwd_for_display(raw: &str, home: Option<&str>) -> String {
                 if rest.is_empty() {
                     return "~".to_string();
                 }
-                return format!("~/{rest}");
+                return collapse_deep_path(&format!("~/{rest}"));
             }
         }
     }
 
-    strip_trailing_slash(display_base)
+    collapse_deep_path(&strip_trailing_slash(display_base))
+}
+
+/// Collapse paths with more than 3 trailing components (e.g. `~/a/b/c/d` -> `~/.../c/d`)
+/// so the CWD Powerline pill stays compact inside the terminal viewport.
+fn collapse_deep_path(path: &str) -> String {
+    let normalized = path.replace('\\', "/");
+    if let Some(rest) = normalized.strip_prefix("~/") {
+        let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
+        if parts.len() > 3 {
+            let n = parts.len();
+            return format!("~/.../{}/{}", parts[n - 2], parts[n - 1]);
+        }
+        return format!("~/{}", parts.join("/"));
+    }
+
+    // Drive-rooted path like `C:/a/b/c/d`
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {
+        let drive = &normalized[..2];
+        let parts: Vec<&str> = normalized[3..].split('/').filter(|p| !p.is_empty()).collect();
+        if parts.len() > 3 {
+            let n = parts.len();
+            return format!("{drive}/.../{}/{}", parts[n - 2], parts[n - 1]);
+        }
+    }
+
+    path.to_string()
 }
 
 fn strip_trailing_slash(mut s: String) -> String {
@@ -187,6 +271,9 @@ fn strip_trailing_slash(mut s: String) -> String {
 /// Fast pure-Rust `.git/HEAD` reader. Walks ancestor directories starting from `start_dir`
 /// and supports both standard `.git/HEAD` directories and `.git` worktree/submodule files.
 pub(crate) fn read_git_branch(start_dir: &Path) -> Option<String> {
+    if !is_safe_local_disk_path(start_dir) {
+        return None;
+    }
     let mut cur = start_dir;
     for _ in 0..64 {
         let dot_git = cur.join(".git");
@@ -199,7 +286,10 @@ pub(crate) fn read_git_branch(start_dir: &Path) -> Option<String> {
         };
 
         if let Some(head_path) = head_path {
-            if let Ok(content) = fs::read_to_string(&head_path) {
+            if !is_safe_local_disk_path(&head_path) {
+                return None;
+            }
+            if let Some(content) = read_small_file_to_string(&head_path) {
                 return parse_head_content(&content);
             }
             return None;
@@ -211,18 +301,19 @@ pub(crate) fn read_git_branch(start_dir: &Path) -> Option<String> {
 }
 
 fn resolve_gitdir_file(dot_git_file: &Path, base_dir: &Path) -> Option<PathBuf> {
-    let content = fs::read_to_string(dot_git_file).ok()?;
+    let content = read_small_file_to_string(dot_git_file)?;
     let first_line = content.lines().next()?.trim();
     let gitdir = first_line.strip_prefix("gitdir:")?.trim();
     if gitdir.is_empty() {
         return None;
     }
     let path = PathBuf::from(gitdir);
-    if path.is_absolute() {
-        Some(path)
+    let resolved = if path.is_absolute() {
+        path
     } else {
-        Some(base_dir.join(path))
-    }
+        base_dir.join(path)
+    };
+    is_safe_local_disk_path(&resolved).then_some(resolved)
 }
 
 fn parse_head_content(content: &str) -> Option<String> {

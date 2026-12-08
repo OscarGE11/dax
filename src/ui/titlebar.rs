@@ -203,11 +203,14 @@ pub fn show_titlebar(
 
     // Reserve space for `+` and `v` buttons plus minimum draggable gap
     let new_btn_group_w = 56.0;
-    let min_drag_gap = 64.0;
+    let min_drag_gap = 48.0;
     let tabs_left = bar_rect.left() + 8.0;
-    let max_tabs_area_w = (controls_left - tabs_left - new_btn_group_w - min_drag_gap).max(96.0);
+    let tab_gap = 2.0;
+    let max_tabs_area_w = (controls_left - tabs_left - new_btn_group_w - min_drag_gap).max(48.0);
     let tab_count = tabs.len().max(1);
-    let tab_w = (max_tabs_area_w / tab_count as f32).clamp(96.0, 210.0);
+    let total_gaps = tab_gap * tab_count.saturating_sub(1) as f32;
+    let raw_tab_w = (max_tabs_area_w - total_gaps) / tab_count as f32;
+    let tab_w = raw_tab_w.clamp(44.0, 210.0);
     let tab_top = bar_rect.top() + 5.0;
     let tab_bottom = bar_rect.bottom();
 
@@ -226,12 +229,13 @@ pub fn show_titlebar(
             vec2(20.0, 20.0),
         );
 
+        // Register tab_resp BEFORE close_resp so close_resp sits on top in egui hit-testing.
+        let tab_resp = ui.interact(tab_rect, Id::new(("dax_tab", tab.id)), Sense::click());
         let close_resp = ui.interact(
             close_rect,
             Id::new(("dax_tab_close", tab.id)),
             Sense::click(),
         );
-        let tab_resp = ui.interact(tab_rect, Id::new(("dax_tab", tab.id)), Sense::click());
 
         let bg = if tab.active {
             color32(theme::BG_TAB_ACTIVE)
@@ -487,8 +491,11 @@ pub fn show_titlebar(
 
     // Profile selector dropdown popup menu
     if *profile_menu_open {
-        let menu_pos = pos2(plus_rect.left(), bar_rect.bottom() + 4.0);
         let menu_width = 196.0;
+        let clamped_x = plus_rect
+            .left()
+            .min((bar_rect.right() - menu_width - 14.0).max(bar_rect.left() + 4.0));
+        let menu_pos = pos2(clamped_x, bar_rect.bottom() + 4.0);
         let visible_profiles: Vec<&ShellProfile> = {
             let avail: Vec<&ShellProfile> = profiles.iter().filter(|p| p.available).collect();
             if avail.is_empty() {
