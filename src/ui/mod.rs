@@ -167,10 +167,13 @@ impl DaxApp {
     fn poll_ptys(&mut self, ctx: &egui::Context) {
         let mut exited_indices = Vec::new();
         for (idx, tab) in self.tabs.iter_mut().enumerate() {
-            if let Some(pty) = &tab.pty {
+            if let Some(pty) = &mut tab.pty {
                 let bytes = pty.try_read_all();
                 if !bytes.is_empty() {
                     tab.term.feed_bytes(&bytes);
+                    for resp in tab.term.take_pending_responses() {
+                        let _ = pty.write_bytes(&resp);
+                    }
                 }
                 if !pty.is_alive() {
                     let tail = pty.try_read_all();

@@ -60,6 +60,7 @@ struct TerminalCore {
     title: Option<String>,
     current_prompt: Option<PromptInfo>,
     selection: Option<(BufferPos, BufferPos)>,
+    pending_responses: Vec<Vec<u8>>,
 }
 
 impl TerminalCore {
@@ -87,6 +88,13 @@ impl TerminalCore {
             title: None,
             current_prompt: None,
             selection: None,
+            pending_responses: Vec::new(),
+        }
+    }
+
+    fn push_response(&mut self, bytes: Vec<u8>) {
+        if self.pending_responses.len() < 64 {
+            self.pending_responses.push(bytes);
         }
     }
 
@@ -451,6 +459,14 @@ impl Perform for TerminalCore {
             return;
         }
 
+        if intermediates == b">" {
+            if action == 'c' && param_or_0(params, 0) == 0 {
+                // Secondary Device Attributes (DA2)
+                self.push_response(b"\x1b[>0;10;1c".to_vec());
+            }
+            return;
+        }
+
         if !intermediates.is_empty() {
             return;
         }
@@ -678,6 +694,21 @@ impl Perform for TerminalCore {
                 let n = param_or_1(params, 0);
                 self.scroll_down_region(n);
             }
+            // Primary Device Attributes (DA1)
+            'c' => {
+                if param_or_0(params, 0) == 0 {
+                    self.push_response(b"\x1b[?1;0c".to_vec());
+                }
+            }
+            // Device Status Report (DSR) & Cursor Position Report (CPR)
+            'n' => match param_or_0(params, 0) {
+                5 => self.push_response(b"\x1b[0n".to_vec()),
+                6 => {
+                    let reply = format!("\x1b[{};{}R", self.cursor_row + 1, self.cursor_col + 1);
+                    self.push_response(reply.into_bytes());
+                }
+                _ => {}
+            },
             // Select Graphic Rendition (SGR)
             'm' => {
                 color::apply_sgr(
@@ -799,6 +830,12 @@ impl TerminalState {
         for &byte in bytes {
             self.parser.advance(&mut self.core, byte);
         }
+    }
+
+    /// Drain queued terminal responses (such as DA1/DA2/DSR cursor position reports)
+    /// that must be written back to the PTY immediately.
+    pub fn take_pending_responses(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.core.pending_responses)
     }
 
     /// Resize the visible terminal grid to `cols` x `rows`.
@@ -1508,5 +1545,22 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn responds_to_da1_da2_and_dsr_queries() {
+        let mut term = TerminalState::new(80, 24);
+        term.feed_bytes(b"\x1b[3;5H\x1b[c\x1b[>c\x1b[5n\x1b[6n");
+        let replies = term.take_pending_responses();
+        assert_eq!(
+            replies,
+            vec![
+                b"\x1b[?1;0c".to_vec(),
+                b"\x1b[>0;10;1c".to_vec(),
+                b"\x1b[0n".to_vec(),
+                b"\x1b[3;5R".to_vec(),
+            ]
+        );
+        assert!(term.take_pending_responses().is_empty());
     }
 }
