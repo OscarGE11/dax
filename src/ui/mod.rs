@@ -17,7 +17,7 @@ use crate::shell::{default_profile, discover_profiles};
 use crate::term::TerminalState;
 use crate::types::{ShellProfile, theme};
 use crate::ui::input::{
-    ShortcutAction, copy_to_clipboard, detect_shortcut, key_to_vt_bytes, normalize_paste_bytes,
+    ShortcutAction, copy_to_clipboard, detect_shortcut, format_paste_bytes, key_to_vt_bytes,
     read_from_clipboard,
 };
 use crate::ui::pills::color32;
@@ -204,8 +204,9 @@ impl DaxApp {
         let text = read_from_clipboard().or_else(|| fallback.map(ToOwned::to_owned));
         if let Some(text) = text {
             if !text.is_empty() {
-                let bytes = normalize_paste_bytes(&text);
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+                    let bracketed = tab.term.bracketed_paste_enabled();
+                    let bytes = format_paste_bytes(&text, bracketed);
                     tab.write_to_pty(&bytes, now);
                 }
             }

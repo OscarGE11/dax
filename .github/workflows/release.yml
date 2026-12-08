@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  security-audit:
+    name: RustSec Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Audit Cargo.lock for known vulnerabilities
+        uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+  build-and-release:
+    name: Build & Publish Windows Release
+    needs: [security-audit]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Prepare release artifacts and SHA-256 checksum
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/dax.exe dist/dax.exe
+          $hash = (Get-FileHash dist/dax.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  dax.exe" | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii -NoNewline
+          Write-Host "SHA256(dax.exe) = $hash"
+
+      - name: Create GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          $hash = (Get-Content dist/SHA256SUMS.txt -Raw).Trim()
+          $template = @'
+          ## daX __TAG__ (Windows x86_64)
+
+          Built cleanly on GitHub Actions from commit `__SHA__` after passing `cargo test`, `cargo clippy`, and `rustsec/audit-check`.
+
+          ### SHA-256 Verification
+          ```text
+          __HASH__
+          ```
+
+          Verify in PowerShell before running:
+          ```powershell
+          (Get-FileHash .\dax.exe -Algorithm SHA256).Hash.ToLower()
+          ```
+          '@
+          $notes = $template.Replace('__TAG__', $env:TAG_NAME).Replace('__SHA__', $env:COMMIT_SHA).Replace('__HASH__', $hash)
+          Set-Content -Path dist/release-notes.md -Value $notes -Encoding utf8
+          gh release create $env:TAG_NAME dist/dax.exe dist/SHA256SUMS.txt `
+            --title "daX $env:TAG_NAME" `
+            --notes-file dist/release-notes.md

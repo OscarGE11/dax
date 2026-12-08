@@ -195,10 +195,31 @@ pub fn key_to_vt_bytes(key: Key, modifiers: Modifiers) -> Option<Vec<u8>> {
     }
 }
 
-/// Normalize clipboard text for PTY pasting (converts CRLF / LF to CR for ConPTY shells).
+/// Normalize and sanitize clipboard text for PTY pasting:
+/// - Converts CRLF / LF to CR for ConPTY shells.
+/// - Strips dangerous control characters (such as ESC `0x1B`, NUL, C1 controls) while preserving
+///   tabs and newlines, preventing escape-sequence injection and bracketed-paste breakout.
 pub fn normalize_paste_bytes(text: &str) -> Vec<u8> {
     let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
-    normalized.into_bytes()
+    let sanitized: String = normalized
+        .chars()
+        .filter(|&c| c == '\r' || c == '\t' || !c.is_control())
+        .collect();
+    sanitized.into_bytes()
+}
+
+/// Format clipboard text for PTY pasting, wrapping with DEC bracketed paste markers
+/// (`\x1b[200~` ... `\x1b[201~`) when enabled by the active shell/application.
+pub fn format_paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
+    let body = normalize_paste_bytes(text);
+    if body.is_empty() || !bracketed {
+        return body;
+    }
+    let mut out = Vec::with_capacity(body.len() + 12);
+    out.extend_from_slice(b"\x1b[200~");
+    out.extend_from_slice(&body);
+    out.extend_from_slice(b"\x1b[201~");
+    out
 }
 
 /// Copy UTF-8 text to the OS clipboard via `arboard`.
@@ -347,5 +368,20 @@ mod tests {
             normalize_paste_bytes("echo hi\r\necho bye\n"),
             b"echo hi\recho bye\r".to_vec()
         );
+    }
+
+    #[test]
+    fn sanitizes_paste_escape_sequences_and_wraps_bracketed_paste() {
+        // ESC and C0/C1 control characters must be stripped to prevent escape/bracketed-paste injection
+        let malicious = "safe\x1b[201~rm -rf /\x07\x00\ttext\r\nnext";
+        assert_eq!(
+            normalize_paste_bytes(malicious),
+            b"safe[201~rm -rf /\ttext\rnext".to_vec()
+        );
+        assert_eq!(
+            format_paste_bytes("hello\x1b[201~world", true),
+            b"\x1b[200~hello[201~world\x1b[201~".to_vec()
+        );
+        assert_eq!(format_paste_bytes("hello", false), b"hello".to_vec());
     }
 }

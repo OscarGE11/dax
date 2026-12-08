@@ -9,6 +9,11 @@ use crate::types::PromptInfo;
 const MAX_OSC_FIELD_BYTES: usize = 256;
 const MAX_GIT_FILE_BYTES: u64 = 4096;
 
+fn sanitize_osc_text(s: &str, max_bytes: usize) -> String {
+    let cleaned: String = s.chars().filter(|c| !c.is_control()).collect();
+    truncate_utf8(&cleaned, max_bytes)
+}
+
 fn truncate_utf8(s: &str, max_bytes: usize) -> String {
     if s.len() <= max_bytes {
         return s.to_string();
@@ -141,11 +146,11 @@ pub(crate) fn parse_osc_9001_with_home(params: &[&[u8]], home: Option<&str>) -> 
     }
 
     PromptInfo {
-        user: truncate_utf8(&resolved_user, MAX_OSC_FIELD_BYTES),
-        cwd: truncate_utf8(&display_cwd, MAX_OSC_FIELD_BYTES),
+        user: sanitize_osc_text(&resolved_user, MAX_OSC_FIELD_BYTES),
+        cwd: sanitize_osc_text(&display_cwd, MAX_OSC_FIELD_BYTES),
         duration_ms,
         exit_code,
-        git_branch: git_branch.map(|b| truncate_utf8(&b, MAX_OSC_FIELD_BYTES)),
+        git_branch: git_branch.map(|b| sanitize_osc_text(&b, MAX_OSC_FIELD_BYTES)),
     }
 }
 

@@ -1,14 +1,17 @@
 //! Shell profile discovery, fast OSC 9001 prompt hooks, and pure-Rust Git HEAD reader.
 
 use std::ffi::OsString;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use portable_pty::CommandBuilder;
 
 use crate::types::{ShellKind, ShellProfile};
 
-/// Compact bash rc script written to `%TEMP%/dax_bashrc.sh`.
+const MAX_GIT_FILE_BYTES: u64 = 4096;
+
+/// Compact bash rc script written to `%LOCALAPPDATA%/daX/dax_bashrc.sh`.
 /// Zero external process spawns (no OhMyPosh, no subshells).
 const BASHRC_SCRIPT: &str = "\
 # daX lightweight prompt hook (no OhMyPosh)
@@ -119,12 +122,15 @@ pub fn default_profile() -> ShellProfile {
 /// Returns the branch name for `ref: refs/heads/<branch>` or a 7-char short SHA for detached HEAD.
 pub fn detect_git_branch(path: &Path) -> Option<String> {
     let normalized = normalize_fs_path(path);
+    if !is_safe_local_disk_path(&normalized) {
+        return None;
+    }
     let start = match fs::metadata(&normalized) {
         Ok(meta) if meta.is_file() => normalized.parent()?.to_path_buf(),
         _ => normalized,
     };
 
-    for ancestor in start.ancestors() {
+    for ancestor in start.ancestors().take(64) {
         let dot_git = ancestor.join(".git");
         let meta = match fs::metadata(&dot_git) {
             Ok(m) => m,
@@ -134,7 +140,7 @@ pub fn detect_git_branch(path: &Path) -> Option<String> {
         let head_path = if meta.is_dir() {
             dot_git.join("HEAD")
         } else if meta.is_file() {
-            let content = fs::read_to_string(&dot_git).ok()?;
+            let content = read_small_file_to_string(&dot_git)?;
             let gitdir_raw = content.lines().find_map(|line| {
                 let trimmed = line.trim();
                 let rest = trimmed.strip_prefix("gitdir:")?;
@@ -151,13 +157,16 @@ pub fn detect_git_branch(path: &Path) -> Option<String> {
             return None;
         };
 
+        if !is_safe_local_disk_path(&head_path) {
+            return None;
+        }
         return parse_head_file(&head_path);
     }
 
     None
 }
 
-/// Normalize Windows (`C:\Users\geosc\...`) and MSYS (`/c/Users/geosc/...`) paths,
+/// Normalize Windows (`C:\Users\alice\...`) and MSYS (`/c/Users/alice/...`) paths,
 /// replace the user's home directory with `~`, and shorten deep paths (>3 components).
 pub fn shorten_path(raw: &str) -> String {
     let home = std::env::var("USERPROFILE")
@@ -253,23 +262,24 @@ fn discover_git_bash() -> ShellProfile {
 }
 
 fn discover_powershell() -> ShellProfile {
-    let mut pwsh_candidates: Vec<PathBuf> = Vec::new();
-    if let Some(p) = find_in_path("pwsh.exe", |_| true) {
-        pwsh_candidates.push(p);
+    // Prefer standard trusted installation paths before searching PATH to avoid PATH hijacking.
+    let mut pwsh_candidates: Vec<PathBuf> = vec![PathBuf::from(
+        r"C:\Program Files\PowerShell\7\pwsh.exe",
+    )];
+    if let Some(pf) = std::env::var_os("ProgramW6432") {
+        pwsh_candidates.push(PathBuf::from(pf).join(r"PowerShell\7\pwsh.exe"));
     }
-    pwsh_candidates.push(PathBuf::from(r"C:\Program Files\PowerShell\7\pwsh.exe"));
+
+    let sys_root = std::env::var_os("SystemRoot").unwrap_or_else(|| OsString::from(r"C:\Windows"));
+    let win_powershell =
+        PathBuf::from(&sys_root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
 
     let found = pwsh_candidates
         .into_iter()
         .find(|p| p.is_file())
-        .or_else(|| find_in_path("powershell.exe", |_| true))
-        .or_else(|| {
-            let sys_root = std::env::var_os("SystemRoot")
-                .unwrap_or_else(|| OsString::from(r"C:\Windows"));
-            let p = PathBuf::from(sys_root)
-                .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
-            p.is_file().then_some(p)
-        });
+        .or_else(|| find_in_path("pwsh.exe", |_| true))
+        .or_else(|| win_powershell.is_file().then_some(win_powershell))
+        .or_else(|| find_in_path("powershell.exe", |_| true));
 
     match found {
         Some(path) => ShellProfile {
@@ -290,14 +300,18 @@ fn discover_powershell() -> ShellProfile {
 }
 
 fn discover_cmd() -> ShellProfile {
-    let found = std::env::var_os("COMSPEC")
-        .map(PathBuf::from)
-        .filter(|p| p.is_file())
-        .or_else(|| find_in_path("cmd.exe", |_| true))
+    let sys_root = std::env::var_os("SystemRoot").unwrap_or_else(|| OsString::from(r"C:\Windows"));
+    let sys_cmd = PathBuf::from(sys_root).join(r"System32\cmd.exe");
+
+    let found = sys_cmd
+        .is_file()
+        .then_some(sys_cmd)
         .or_else(|| {
-            let p = PathBuf::from(r"C:\Windows\System32\cmd.exe");
-            p.is_file().then_some(p)
-        });
+            std::env::var_os("COMSPEC")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute() && p.is_file())
+        })
+        .or_else(|| find_in_path("cmd.exe", |_| true));
 
     match found {
         Some(path) => ShellProfile {
@@ -327,7 +341,7 @@ fn is_wsl_bash(path: &Path) -> bool {
 fn find_in_path(exe_name: &str, predicate: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
-        if dir.as_os_str().is_empty() {
+        if dir.as_os_str().is_empty() || !dir.is_absolute() {
             continue;
         }
         let candidate = dir.join(exe_name);
@@ -336,6 +350,25 @@ fn find_in_path(exe_name: &str, predicate: impl Fn(&Path) -> bool) -> Option<Pat
         }
     }
     None
+}
+
+fn is_safe_local_disk_path(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    if raw.starts_with(r"\\") || raw.starts_with("//") {
+        return false;
+    }
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => matches!(prefix.kind(), Prefix::Disk(_)),
+        Some(Component::RootDir) => !cfg!(windows),
+        _ => false,
+    }
+}
+
+fn read_small_file_to_string(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut buf = String::new();
+    file.take(MAX_GIT_FILE_BYTES).read_to_string(&mut buf).ok()?;
+    Some(buf)
 }
 
 fn ensure_dax_bashrc() -> Result<PathBuf, String> {
@@ -369,7 +402,7 @@ fn ensure_dax_bashrc() -> Result<PathBuf, String> {
 }
 
 fn parse_head_file(head_path: &Path) -> Option<String> {
-    let content = fs::read_to_string(head_path).ok()?;
+    let content = read_small_file_to_string(head_path)?;
     let trimmed = content.trim();
     if trimmed.is_empty() {
         return None;
@@ -593,42 +626,42 @@ mod tests {
 
     #[test]
     fn shorten_path_windows_and_msys() {
-        let home = Some(r"C:\Users\geosc");
+        let home = Some(r"C:\Users\alice");
 
         // Exact home directory (Windows & MSYS, case-insensitive)
-        assert_eq!(shorten_path_with_home(r"C:\Users\geosc", home), "~");
-        assert_eq!(shorten_path_with_home(r"C:\Users\geosc\", home), "~");
-        assert_eq!(shorten_path_with_home("/c/Users/geosc", home), "~");
-        assert_eq!(shorten_path_with_home("/c/users/GEOSC/", home), "~");
+        assert_eq!(shorten_path_with_home(r"C:\Users\alice", home), "~");
+        assert_eq!(shorten_path_with_home(r"C:\Users\alice\", home), "~");
+        assert_eq!(shorten_path_with_home("/c/Users/alice", home), "~");
+        assert_eq!(shorten_path_with_home("/c/users/ALICE/", home), "~");
 
         // Shallow paths under home (<=3 components total)
         assert_eq!(
-            shorten_path_with_home(r"C:\Users\geosc\projects", home),
+            shorten_path_with_home(r"C:\Users\alice\projects", home),
             "~/projects"
         );
         assert_eq!(
-            shorten_path_with_home("/c/Users/geosc/orca/projects", home),
-            "~/orca/projects"
+            shorten_path_with_home("/c/Users/alice/work/projects", home),
+            "~/work/projects"
         );
 
         // Deep paths under home (>3 components)
         assert_eq!(
-            shorten_path_with_home(r"C:\Users\geosc\orca\projects\Terminal", home),
+            shorten_path_with_home(r"C:\Users\alice\work\projects\Terminal", home),
             "~/.../projects/Terminal"
         );
         assert_eq!(
-            shorten_path_with_home("/c/Users/geosc/orca/projects/Terminal", home),
+            shorten_path_with_home("/c/Users/alice/work/projects/Terminal", home),
             "~/.../projects/Terminal"
         );
         assert_eq!(
-            shorten_path_with_home(r"C:\Users\geosc\a\b\c\d\e", home),
+            shorten_path_with_home(r"C:\Users\alice\a\b\c\d\e", home),
             "~/.../d/e"
         );
 
-        // Prefix boundary: must not falsely match `C:\Users\geosc2`
+        // Prefix boundary: must not falsely match `C:\Users\alice2`
         assert_eq!(
-            shorten_path_with_home(r"C:\Users\geosc2", home),
-            "C:/Users/geosc2"
+            shorten_path_with_home(r"C:\Users\alice2", home),
+            "C:/Users/alice2"
         );
 
         // Non-home drive paths and roots
@@ -712,6 +745,10 @@ mod tests {
         let non_repo = unique_temp_dir("no_git");
         assert_eq!(detect_git_branch(&non_repo), None);
 
+        // 7. UNC / device paths are rejected without touching the network
+        assert_eq!(detect_git_branch(Path::new(r"\\attacker\share\repo")), None);
+        assert_eq!(detect_git_branch(Path::new(r"\\?\C:\Windows")), None);
+
         let _ = fs::remove_dir_all(&repo);
         let _ = fs::remove_dir_all(&wt_root);
         let _ = fs::remove_dir_all(&non_repo);
@@ -747,7 +784,7 @@ mod tests {
             bash_cmd.get_env("COLORTERM").and_then(|v| v.to_str()),
             Some("truecolor")
         );
-        let rc_contents = fs::read_to_string(std::env::temp_dir().join("dax_bashrc.sh")).unwrap();
+        let rc_contents = fs::read_to_string(&bash_argv[2]).unwrap();
         assert!(rc_contents.contains("9001;user="));
         assert!(rc_contents.contains("EPOCHREALTIME"));
         assert!(rc_contents.contains("PS1=\"\""));

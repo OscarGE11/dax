@@ -56,6 +56,7 @@ struct TerminalCore {
     saved_cursor: Option<SavedCursor>,
     in_alt_screen: bool,
     primary_backup: Option<PrimaryScreenBackup>,
+    bracketed_paste: bool,
 
     title: Option<String>,
     current_prompt: Option<PromptInfo>,
@@ -85,6 +86,7 @@ impl TerminalCore {
             saved_cursor: None,
             in_alt_screen: false,
             primary_backup: None,
+            bracketed_paste: false,
             title: None,
             current_prompt: None,
             selection: None,
@@ -289,6 +291,7 @@ impl TerminalCore {
         self.saved_cursor = None;
         self.in_alt_screen = false;
         self.primary_backup = None;
+        self.bracketed_paste = false;
         self.scroll_offset = 0;
         self.selection = None;
     }
@@ -435,6 +438,7 @@ impl Perform for TerminalCore {
                             1048 => self.saved_cursor = Some(self.save_cursor_state()),
                             47 | 1047 => self.enter_alt_screen(false),
                             1049 => self.enter_alt_screen(true),
+                            2004 => self.bracketed_paste = true,
                             _ => {}
                         }
                     }
@@ -450,6 +454,7 @@ impl Perform for TerminalCore {
                             }
                             47 | 1047 => self.exit_alt_screen(false),
                             1049 => self.exit_alt_screen(true),
+                            2004 => self.bracketed_paste = false,
                             _ => {}
                         }
                     }
@@ -780,7 +785,11 @@ impl Perform for TerminalCore {
                         .iter()
                         .map(|p| String::from_utf8_lossy(p).into_owned())
                         .collect();
-                    let mut title = parts.join(";");
+                    let mut title: String = parts
+                        .join(";")
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .collect();
                     if title.len() > 256 {
                         let mut end = 256;
                         while end > 0 && !title.is_char_boundary(end) {
@@ -876,6 +885,11 @@ impl TerminalState {
     /// Whether the terminal is currently displaying the alternate screen buffer (`?1049h`).
     pub fn is_alt_screen(&self) -> bool {
         self.core.in_alt_screen
+    }
+
+    /// Whether DEC bracketed paste mode (`?2004h`) is currently active.
+    pub fn bracketed_paste_enabled(&self) -> bool {
+        self.core.bracketed_paste
     }
 
     /// Current scrollback offset in lines (`0` = bottom / live view).
@@ -1562,5 +1576,20 @@ mod tests {
             ]
         );
         assert!(term.take_pending_responses().is_empty());
+    }
+
+    #[test]
+    fn bracketed_paste_mode_toggles_and_resets() {
+        let mut term = TerminalState::new(80, 24);
+        assert!(!term.bracketed_paste_enabled());
+
+        term.feed_bytes(b"\x1b[?2004h");
+        assert!(term.bracketed_paste_enabled());
+
+        term.feed_bytes(b"\x1b[?2004l");
+        assert!(!term.bracketed_paste_enabled());
+
+        term.feed_bytes(b"\x1b[?2004h\x1bc");
+        assert!(!term.bracketed_paste_enabled());
     }
 }

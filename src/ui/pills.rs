@@ -273,7 +273,7 @@ mod tests {
 
     fn sample_prompt(branch: Option<&str>, exit_code: i32) -> PromptInfo {
         PromptInfo {
-            user: "geosc".to_owned(),
+            user: "alice".to_owned(),
             cwd: "~/projects/daX".to_owned(),
             duration_ms: 42,
             exit_code,
