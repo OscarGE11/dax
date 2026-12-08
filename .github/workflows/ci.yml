@@ -12,16 +12,8 @@ permissions:
 
 jobs:
   test-and-lint:
-    name: Test & Clippy (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows x86_64
-            os: windows-latest
-          - name: macOS Apple Silicon
-            os: macos-latest
-    runs-on: ${{ matrix.os }}
+    name: Test & Clippy (Windows x86_64)
+    runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

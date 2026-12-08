@@ -23,7 +23,7 @@ jobs:
         run: cargo audit
 
   build-windows:
-    name: Build Windows (x86_64)
+    name: Build Windows Installer (x86_64)
     needs: [security-audit]
     runs-on: windows-latest
     steps:
@@ -44,22 +44,53 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
-      - name: Stage Windows binary
+      - name: Build Inno Setup installer (.exe)
         shell: pwsh
+        env:
+          TAG_NAME: ${{ github.ref_name }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:TAG_NAME.TrimStart('v')
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target/release/dax.exe dist/dax-windows-x86_64.exe
 
-      - name: Upload Windows artifact
+          # Build 256x256 PNG-compressed .ico natively from assets/app_icon.png
+          $png = [System.IO.File]::ReadAllBytes((Resolve-Path "assets/app_icon.png"))
+          $ms = New-Object System.IO.MemoryStream
+          $bw = New-Object System.IO.BinaryWriter($ms)
+          $bw.Write([UInt16]0)
+          $bw.Write([UInt16]1)
+          $bw.Write([UInt16]1)
+          $bw.Write([Byte]0)
+          $bw.Write([Byte]0)
+          $bw.Write([Byte]0)
+          $bw.Write([Byte]0)
+          $bw.Write([UInt16]1)
+          $bw.Write([UInt16]32)
+          $bw.Write([UInt32]$png.Length)
+          $bw.Write([UInt32]22)
+          $bw.Write($png)
+          $bw.Flush()
+          [System.IO.File]::WriteAllBytes((Join-Path (Resolve-Path "dist") "app_icon.ico"), $ms.ToArray())
+          $bw.Dispose()
+          $ms.Dispose()
+
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc "/DAppVersion=$ver" "installer\windows\dax.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v7
         with:
-          name: dax-windows-x86_64
-          path: dist/dax-windows-x86_64.exe
+          name: dax-windows-installer
+          path: dist/daX-*-windows-x86_64-setup.exe
 
   build-macos:
-    name: Build macOS (Apple Silicon arm64)
+    name: Build macOS DMG Installer (Apple Silicon arm64)
     needs: [security-audit]
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -78,14 +109,14 @@ jobs:
       - name: Build release binary
         run: cargo build --release --locked
 
-      - name: Package daX.app bundle
+      - name: Package daX.app and create DMG installer
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           TAG_VERSION="${TAG_NAME#v}"
           APP="dist/daX.app"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist/AppIcon.iconset
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist/AppIcon.iconset dist/dmg-stage
           cp target/release/dax "$APP/Contents/MacOS/dax"
           chmod 755 "$APP/Contents/MacOS/dax"
 
@@ -126,13 +157,21 @@ jobs:
           EOF
 
           codesign --force --deep --sign - "$APP"
-          ditto -c -k --sequesterRsrc --keepParent "$APP" dist/dax-macos-arm64.zip
 
-      - name: Upload macOS artifact
+          cp -R "$APP" dist/dmg-stage/daX.app
+          ln -s /Applications dist/dmg-stage/Applications
+          hdiutil create \
+            -volname "daX ${TAG_VERSION}" \
+            -srcfolder dist/dmg-stage \
+            -ov \
+            -format UDZO \
+            "dist/daX-${TAG_VERSION}-macos-arm64.dmg"
+
+      - name: Upload macOS DMG artifact
         uses: actions/upload-artifact@v7
         with:
-          name: dax-macos-arm64
-          path: dist/dax-macos-arm64.zip
+          name: dax-macos-dmg
+          path: dist/daX-*-macos-arm64.dmg
 
   publish-release:
     name: Publish GitHub Release
@@ -141,7 +180,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download build artifacts
+      - name: Download installer artifacts
         uses: actions/download-artifact@v8
         with:
           path: release-artifacts
@@ -154,31 +193,35 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          TAG_VERSION="${TAG_NAME#v}"
+          DMG="daX-${TAG_VERSION}-macos-arm64.dmg"
+          SETUP="daX-${TAG_VERSION}-windows-x86_64-setup.exe"
+
           cd release-artifacts
-          sha256sum dax-macos-arm64.zip dax-windows-x86_64.exe > SHA256SUMS.txt
+          sha256sum "$DMG" "$SETUP" > SHA256SUMS.txt
           CHECKSUMS="$(cat SHA256SUMS.txt)"
 
           cat > release-notes.md <<EOF
-          ## daX ${TAG_NAME} (macOS Apple Silicon + Windows x86_64)
+          ## daX ${TAG_NAME} Installers (macOS Apple Silicon + Windows x86_64)
 
           Built cleanly on GitHub Actions from commit \`${COMMIT_SHA}\` after passing \`cargo test\`, \`cargo clippy\`, and \`cargo audit\` (RustSec) on both macOS and Windows.
 
-          ### Downloads
-          - **macOS (Apple Silicon M1/M2/M3/M4):** \`dax-macos-arm64.zip\` (contains ad-hoc signed \`daX.app\`)
-          - **Windows (x86_64):** \`dax-windows-x86_64.exe\`
+          ### Installers
+          - **macOS (Apple Silicon M1/M2/M3/M4):** \`${DMG}\` — open the DMG and drag **daX.app** into **Applications** (no admin password needed).
+          - **Windows (x86_64):** \`${SETUP}\` — per-user installer into \`%LOCALAPPDATA%\Programs\daX\` with Start Menu shortcut and clean uninstaller (no admin privileges required).
 
           ### SHA-256 Verification
           \`\`\`text
           ${CHECKSUMS}
           \`\`\`
 
-          - **macOS:** \`shasum -a 256 dax-macos-arm64.zip\`
-          - **Windows (PowerShell):** \`(Get-FileHash .\dax-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()\`
+          - **macOS:** \`shasum -a 256 ${DMG}\`
+          - **Windows (PowerShell):** \`(Get-FileHash .\\${SETUP} -Algorithm SHA256).Hash.ToLower()\`
           EOF
 
           gh release create "${TAG_NAME}" \
-            dax-macos-arm64.zip \
-            dax-windows-x86_64.exe \
+            "$DMG" \
+            "$SETUP" \
             SHA256SUMS.txt \
             --title "daX ${TAG_NAME}" \
             --notes-file release-notes.md

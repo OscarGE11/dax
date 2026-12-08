@@ -16,27 +16,28 @@
 - **Paste protection** — supports DEC Bracketed Paste Mode (`?2004h`/`?2004l`) and strips unexpected C0/C1 control sequences (including `ESC`) from pasted text to defend against pastejacking.
 - **Local-only Git inspection** — blocks UNC/SMB (`\\server\share`), verbatim (`\\?\`), and device (`\\.\`) paths and bounds `.git` reads to 4 KB.
 - **Hardened shell discovery & private hook scripts** — prefers standard system/Homebrew/Program Files locations, ignores relative `PATH` entries, and writes shell hooks with `0700`/`0600` permissions on macOS/Unix.
-- **Reproducible & audited builds** — `Cargo.lock` is tracked, CI runs `cargo test`, `cargo clippy`, and `cargo audit` (RustSec) on both Windows and macOS, and releases include `SHA256SUMS.txt`.
+- **Reproducible & audited builds** — `Cargo.lock` is tracked, CI runs `cargo test`, `cargo clippy`, and `cargo audit` (RustSec), and installers are published via GitHub Releases with `SHA256SUMS.txt`.
 
-## Download & Verify
+## Download & Install
 
 ### macOS (Apple Silicon — M1/M2/M3/M4)
-1. Download `dax-macos-arm64.zip` and `SHA256SUMS.txt` from the latest **GitHub Release**.
+1. Download `daX-<version>-macos-arm64.dmg` and `SHA256SUMS.txt` from the latest **GitHub Release**.
 2. Verify the SHA-256 checksum:
    ```zsh
-   shasum -a 256 dax-macos-arm64.zip
+   shasum -a 256 daX-*-macos-arm64.dmg
    cat SHA256SUMS.txt
    ```
-3. Unzip `dax-macos-arm64.zip` and move `daX.app` to `/Applications` (or run it directly).
-   > **Note on macOS Gatekeeper:** Because `daX.app` is ad-hoc signed without a paid Apple Developer certificate, macOS may block it on first launch. You can approve it under *System Settings → Privacy & Security*, or compile it locally from source (`cargo build --release --locked`) to avoid Gatekeeper warnings entirely.
+3. Open the `.dmg` and drag **daX.app** into **Applications** (no admin password needed).
+   > **Note on macOS Gatekeeper:** Because `daX.app` is ad-hoc signed without a paid Apple Developer certificate, macOS may ask for confirmation on first launch under *System Settings → Privacy & Security*. Alternatively, compile locally from source (`cargo build --release --locked`) to run without Gatekeeper prompts.
 
 ### Windows (x86_64)
-1. Download `dax-windows-x86_64.exe` and `SHA256SUMS.txt` from the latest **GitHub Release**.
+1. Download `daX-<version>-windows-x86_64-setup.exe` and `SHA256SUMS.txt` from the latest **GitHub Release**.
 2. Verify the SHA-256 checksum in PowerShell:
    ```powershell
-   (Get-FileHash .\dax-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()
+   (Get-FileHash .\daX-*-windows-x86_64-setup.exe -Algorithm SHA256).Hash.ToLower()
    Get-Content .\SHA256SUMS.txt
    ```
+3. Run the setup wizard (installs per-user into `%LOCALAPPDATA%\Programs\daX`, no admin rights required).
 
 ## Build from Source (Windows or macOS)
 ```bash
