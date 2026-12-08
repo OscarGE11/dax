@@ -14,12 +14,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@cargo-audit
 
       - name: Audit Cargo.lock for known vulnerabilities
-        uses: rustsec/audit-check@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+        run: cargo audit
 
   build-and-release:
     name: Build & Publish Windows Release
@@ -29,7 +30,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -65,7 +66,7 @@ jobs:
           $template = @'
           ## daX __TAG__ (Windows x86_64)
 
-          Built cleanly on GitHub Actions from commit `__SHA__` after passing `cargo test`, `cargo clippy`, and `rustsec/audit-check`.
+          Built cleanly on GitHub Actions from commit `__SHA__` after passing `cargo test`, `cargo clippy`, and `cargo audit` (RustSec).
 
           ### SHA-256 Verification
           ```text
