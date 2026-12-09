@@ -1,12 +1,27 @@
+import { readFileSync } from 'node:fs';
+
+function readCargoVersion(fallback: string): string {
+  try {
+    const cargoToml = readFileSync(new URL('../../../Cargo.toml', import.meta.url), 'utf8');
+    const match = cargoToml.match(/^version\s*=\s*"([^"]+)"/m);
+    return match?.[1] ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const version = readCargoVersion('0.5.3');
+
 // Single source of truth for daX product copy, shared by every landing variant.
 export const dax = {
   name: 'daX',
   tagline: 'The fast, native Rust terminal for Windows & macOS',
   pitch:
     'A GPU-rendered terminal with a built-in Powerline prompt, tabs, a Markdown viewer and zero telemetry. No OhMyPosh, no OhMyZsh, no Nerd Fonts. Just open it.',
-  version: '0.5.3',
+  version,
   repo: 'https://github.com/OscarGE11/dax',
   releases: 'https://github.com/OscarGE11/dax/releases/latest',
+  latestReleaseApi: 'https://api.github.com/repos/OscarGE11/dax/releases/latest',
   issues: 'https://github.com/OscarGE11/dax/issues',
   security: 'https://github.com/OscarGE11/dax/blob/main/SECURITY.md',
   license: 'MIT',

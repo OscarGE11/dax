@@ -10,7 +10,7 @@ import DaxLogo from './DaxLogo.astro';
     <a href="#top" class="brand" aria-label="daX home">
       <DaxLogo size={30} class="brand-icon" />
       <span class="brand-name">{dax.name}</span>
-      <span class="brand-ver">v{dax.version}</span>
+      <span class="brand-ver" data-dax-version>v{dax.version}</span>
     </a>
 
     <nav class="nav-links" aria-label="Primary">
@@ -44,7 +44,7 @@ import DaxLogo from './DaxLogo.astro';
 
     <a href={dax.releases} target="_blank" rel="noopener noreferrer" class="release-pill">
       <span class="pulse-dot" aria-hidden="true"></span>
-      <span>v{dax.version}</span>
+      <span data-dax-version>v{dax.version}</span>
       <span class="sep" aria-hidden="true">·</span>
       <span class="muted-txt">macOS Apple Silicon &amp; Windows</span>
     </a>
@@ -63,7 +63,7 @@ import DaxLogo from './DaxLogo.astro';
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
           <path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 19h16" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <span>Download v{dax.version}</span>
+        <span>Download <span data-dax-version>v{dax.version}</span></span>
       </a>
       <a href={dax.repo} target="_blank" rel="noopener noreferrer" class="btn-secondary">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">

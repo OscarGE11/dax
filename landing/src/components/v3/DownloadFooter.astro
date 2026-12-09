@@ -11,7 +11,7 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
         Install daX in <span class="grad-inline">seconds</span>
       </h2>
       <p class="section-sub">
-        v{dax.version} installers on GitHub Releases with <code class="inline-code">SHA256SUMS</code> and build provenance attestations. No admin rights required.
+        <span data-dax-version>v{dax.version}</span> installers on GitHub Releases with <code class="inline-code">SHA256SUMS</code> and build provenance attestations. No admin rights required.
       </p>
     </div>
 
@@ -79,7 +79,7 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
     <a href="#top" class="foot-logo">
       <DaxLogo size={24} />
       <span>{dax.name}</span>
-      <span class="foot-meta">v{dax.version} · Safe Rust Core · {dax.license}</span>
+      <span class="foot-meta"><span data-dax-version>v{dax.version}</span> · Safe Rust Core · {dax.license}</span>
     </a>
 
     <nav class="foot-links" aria-label="Footer">

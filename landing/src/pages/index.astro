@@ -108,6 +108,54 @@ import DownloadFooter from '../components/v3/DownloadFooter.astro';
       }, 1800);
     });
   });
+
+  // Sync displayed release version with the latest public GitHub Release
+  (async () => {
+    const CACHE_KEY = 'dax_latest_release_v1';
+    const CACHE_TTL_MS = 10 * 60 * 1000;
+    const SEMVER_RE = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
+    const versionEls = document.querySelectorAll<HTMLElement>('[data-dax-version]');
+    if (!versionEls.length) return;
+
+    const applyVersion = (rawTag: string) => {
+      const m = rawTag.trim().match(SEMVER_RE);
+      if (!m) return;
+      const formatted = `v${m[1]}`;
+      versionEls.forEach((el) => {
+        el.textContent = formatted;
+      });
+    };
+
+    try {
+      const cachedRaw = sessionStorage.getItem(CACHE_KEY);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw) as { tag?: string; ts?: number };
+        if (cached.tag && typeof cached.ts === 'number' && Date.now() - cached.ts < CACHE_TTL_MS) {
+          applyVersion(cached.tag);
+          return;
+        }
+      }
+    } catch {
+      // Ignore storage access errors (private mode / blocked storage)
+    }
+
+    try {
+      const res = await fetch('https://api.github.com/repos/OscarGE11/dax/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { tag_name?: unknown };
+      if (typeof data.tag_name !== 'string') return;
+      applyVersion(data.tag_name);
+      try {
+        sessionStorage.setItem(CACHE_KEY, JSON.stringify({ tag: data.tag_name, ts: Date.now() }));
+      } catch {
+        // Ignore storage write errors
+      }
+    } catch {
+      // Keep build-time fallback version if offline or rate-limited
+    }
+  })();
 </script>
 
 <style>
