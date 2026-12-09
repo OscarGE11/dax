@@ -1,0 +1,38 @@
+# cargo-deny configuration for daX (compatible with cargo-deny >= 0.16)
+# https://embarkstudios.github.io/cargo-deny/
+
+[advisories]
+# Enforce strict RustSec vulnerability checks with standard cargo-deny defaults
+yanked = "warn"
+ignore = []
+
+[licenses]
+confidence-threshold = 0.8
+# Verified OSI-approved licenses required by the current dependency graph (plus MIT for daX)
+allow = [
+    "Apache-2.0",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# `eframe`'s `default_fonts` feature pulls in `epaint_default_fonts`, which embeds
+# Noto/Hack/Ubuntu typefaces licensed under `(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0`.
+[[licenses.exceptions]]
+crate = "epaint_default_fonts"
+allow = [
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

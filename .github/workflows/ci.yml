@@ -12,16 +12,40 @@ permissions:
 
 jobs:
   test-and-lint:
-    name: Test & Clippy (Windows x86_64)
+    name: Test, Fmt & Clippy (Windows x86_64)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          components: clippy
+          components: clippy, rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+  test-and-lint-macos:
+    name: Test, Fmt & Clippy (macOS arm64)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
       - name: Run tests
         run: cargo test --locked
@@ -30,14 +54,19 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
 
   security-audit:
-    name: RustSec Security Audit
+    name: RustSec & Supply-Chain Audit
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install cargo-audit
-        uses: taiki-e/install-action@cargo-audit
+      - name: Install cargo-audit and cargo-deny
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-audit, cargo-deny
 
       - name: Audit Cargo.lock for known vulnerabilities
         run: cargo audit
+
+      - name: Check advisories, licenses, bans, and sources
+        run: cargo deny check

@@ -323,7 +323,10 @@ mod tests {
         );
         assert_eq!(key_to_vt_bytes(Key::Escape, none), Some(vec![0x1B]));
 
-        assert_eq!(key_to_vt_bytes(Key::ArrowUp, none), Some(b"\x1b[A".to_vec()));
+        assert_eq!(
+            key_to_vt_bytes(Key::ArrowUp, none),
+            Some(b"\x1b[A".to_vec())
+        );
         assert_eq!(
             key_to_vt_bytes(Key::ArrowDown, none),
             Some(b"\x1b[B".to_vec())
@@ -339,9 +342,18 @@ mod tests {
 
         assert_eq!(key_to_vt_bytes(Key::Home, none), Some(b"\x1b[H".to_vec()));
         assert_eq!(key_to_vt_bytes(Key::End, none), Some(b"\x1b[F".to_vec()));
-        assert_eq!(key_to_vt_bytes(Key::Insert, none), Some(b"\x1b[2~".to_vec()));
-        assert_eq!(key_to_vt_bytes(Key::Delete, none), Some(b"\x1b[3~".to_vec()));
-        assert_eq!(key_to_vt_bytes(Key::PageUp, none), Some(b"\x1b[5~".to_vec()));
+        assert_eq!(
+            key_to_vt_bytes(Key::Insert, none),
+            Some(b"\x1b[2~".to_vec())
+        );
+        assert_eq!(
+            key_to_vt_bytes(Key::Delete, none),
+            Some(b"\x1b[3~".to_vec())
+        );
+        assert_eq!(
+            key_to_vt_bytes(Key::PageUp, none),
+            Some(b"\x1b[5~".to_vec())
+        );
         assert_eq!(
             key_to_vt_bytes(Key::PageDown, none),
             Some(b"\x1b[6~".to_vec())
@@ -435,10 +447,7 @@ mod tests {
             mac_cmd: true,
             command: true,
         };
-        let cmd_shift = Modifiers {
-            shift: true,
-            ..cmd
-        };
+        let cmd_shift = Modifiers { shift: true, ..cmd };
         assert_eq!(
             detect_shortcut_for_platform(Key::C, cmd, true),
             Some(ShortcutAction::Copy)

@@ -138,7 +138,10 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir()
-            .join(format!("dax_cfg_test_{label}_{}_{nanos}", std::process::id()))
+            .join(format!(
+                "dax_cfg_test_{label}_{}_{nanos}",
+                std::process::id()
+            ))
             .join(SETTINGS_FILENAME)
     }
 
@@ -212,7 +215,9 @@ mod tests {
         let updated = AppConfig {
             default_shell: Some(ShellKind::Bash),
         };
-        updated.save_to_path(&path).expect("overwrite should succeed");
+        updated
+            .save_to_path(&path)
+            .expect("overwrite should succeed");
         assert_eq!(AppConfig::load_from_path(&path), updated);
 
         if let Some(dir) = path.parent() {

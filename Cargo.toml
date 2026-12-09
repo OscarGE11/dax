@@ -3,6 +3,9 @@ name = "dax"
 version = "0.5.3"
 edition = "2021"
 description = "daX (dash + X) — Fast native Rust terminal emulator for Windows and macOS with built-in Powerline pill prompt"
+license = "MIT"
+repository = "https://github.com/OscarGE11/dax"
+homepage = "https://dax-landing.geoscar1100.workers.dev/"
 
 [[bin]]
 name = "dax"

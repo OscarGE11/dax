@@ -7,9 +7,11 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{Color32, CornerRadius, FontId, Galley, Painter, Pos2, Rect, Shape, Stroke, pos2};
+use eframe::egui::{
+    pos2, Color32, CornerRadius, FontId, Galley, Painter, Pos2, Rect, Shape, Stroke,
+};
 
-use crate::types::{PromptInfo, RgbColor, theme};
+use crate::types::{theme, PromptInfo, RgbColor};
 
 /// Horizontal gap (in logical pixels) between the end of the prompt pills and the first text cell.
 pub const PILL_TRAILING_GAP: f32 = 10.0;
@@ -209,7 +211,8 @@ pub fn paint_prompt_pills(
     let top = origin.y + (row_height - layout.pill_height) * 0.5;
     let bottom = top + layout.pill_height;
     let mid_y = (top + bottom) * 0.5;
-    let pill_rounding = CornerRadius::same((layout.pill_height * 0.5).round().clamp(4.0, 255.0) as u8);
+    let pill_rounding =
+        CornerRadius::same((layout.pill_height * 0.5).round().clamp(4.0, 255.0) as u8);
 
     // 1. CWD capsule
     let cwd_rect = Rect::from_min_max(

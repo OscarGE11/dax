@@ -2,12 +2,12 @@
 //! window controls, and borderless edge-resize support.
 
 use eframe::egui::{
-    self, Align2, Area, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Id, Order, Painter,
-    PointerButton, Pos2, Rect, ResizeDirection, Sense, Shape, Stroke, StrokeKind, Vec2,
-    ViewportCommand, pos2, vec2,
+    self, pos2, vec2, Align2, Area, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Id,
+    Order, Painter, PointerButton, Pos2, Rect, ResizeDirection, Sense, Shape, Stroke, StrokeKind,
+    Vec2, ViewportCommand,
 };
 
-use crate::types::{ShellKind, ShellProfile, theme};
+use crate::types::{theme, ShellKind, ShellProfile};
 use crate::ui::pills::color32;
 
 /// Fixed logical height of the integrated title/tab bar.
@@ -115,7 +115,11 @@ pub fn handle_window_edge_resize(ctx: &egui::Context, is_maximized: bool) -> boo
 /// Paint a crisp 14x14 vector Markdown document badge (`M↓`) centered at `center`.
 pub fn paint_markdown_icon(painter: &Painter, center: Pos2) {
     let rect = Rect::from_center_size(center, vec2(14.0, 12.0));
-    painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x4F, 0x46, 0xE5));
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(2),
+        Color32::from_rgb(0x4F, 0x46, 0xE5),
+    );
     let s = Stroke::new(1.25_f32, Color32::WHITE);
     // Crisp `M` on the left half
     let ml = center.x - 4.4;
@@ -154,11 +158,17 @@ pub fn paint_shell_icon(painter: &Painter, center: Pos2, kind: ShellKind) {
             let white = Color32::WHITE;
             let s = Stroke::new(1.2_f32, white);
             painter.line_segment(
-                [pos2(center.x - 1.2, center.y - 2.6), pos2(center.x - 1.2, center.y + 2.6)],
+                [
+                    pos2(center.x - 1.2, center.y - 2.6),
+                    pos2(center.x - 1.2, center.y + 2.6),
+                ],
                 s,
             );
             painter.line_segment(
-                [pos2(center.x - 1.2, center.y - 0.6), pos2(center.x + 1.8, center.y + 1.4)],
+                [
+                    pos2(center.x - 1.2, center.y - 0.6),
+                    pos2(center.x + 1.8, center.y + 1.4),
+                ],
                 s,
             );
             painter.circle_filled(pos2(center.x - 1.2, center.y - 2.4), 1.15, white);
@@ -168,27 +178,44 @@ pub fn paint_shell_icon(painter: &Painter, center: Pos2, kind: ShellKind) {
         ShellKind::PowerShell => {
             // PowerShell blue rounded square (#2B7DE9) with crisp white `>_`
             let rect = Rect::from_center_size(center, vec2(13.0, 12.0));
-            painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x2B, 0x7D, 0xE9));
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(2),
+                Color32::from_rgb(0x2B, 0x7D, 0xE9),
+            );
             let s = Stroke::new(1.3_f32, Color32::WHITE);
             // `>` chevron
             painter.line_segment(
-                [pos2(center.x - 3.6, center.y - 2.6), pos2(center.x - 0.8, center.y)],
+                [
+                    pos2(center.x - 3.6, center.y - 2.6),
+                    pos2(center.x - 0.8, center.y),
+                ],
                 s,
             );
             painter.line_segment(
-                [pos2(center.x - 3.6, center.y + 2.6), pos2(center.x - 0.8, center.y)],
+                [
+                    pos2(center.x - 3.6, center.y + 2.6),
+                    pos2(center.x - 0.8, center.y),
+                ],
                 s,
             );
             // `_` underscore
             painter.line_segment(
-                [pos2(center.x + 0.6, center.y + 2.6), pos2(center.x + 4.0, center.y + 2.6)],
+                [
+                    pos2(center.x + 0.6, center.y + 2.6),
+                    pos2(center.x + 4.0, center.y + 2.6),
+                ],
                 s,
             );
         }
         ShellKind::Cmd => {
             // Neutral slate rounded square with crisp `C:` prompt look
             let rect = Rect::from_center_size(center, vec2(13.0, 12.0));
-            painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x52, 0x58, 0x66));
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(2),
+                Color32::from_rgb(0x52, 0x58, 0x66),
+            );
             painter.text(
                 center,
                 Align2::CENTER_CENTER,
@@ -200,7 +227,11 @@ pub fn paint_shell_icon(painter: &Painter, center: Pos2, kind: ShellKind) {
         ShellKind::Zsh => {
             // Indigo-violet rounded square with crisp `%` prompt glyph
             let rect = Rect::from_center_size(center, vec2(13.0, 12.0));
-            painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x6D, 0x5A, 0xCD));
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(2),
+                Color32::from_rgb(0x6D, 0x5A, 0xCD),
+            );
             painter.text(
                 center,
                 Align2::CENTER_CENTER,
@@ -212,7 +243,11 @@ pub fn paint_shell_icon(painter: &Painter, center: Pos2, kind: ShellKind) {
         ShellKind::Bash => {
             // Forest-emerald rounded square with crisp `$` prompt glyph
             let rect = Rect::from_center_size(center, vec2(13.0, 12.0));
-            painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x2E, 0x7D, 0x5B));
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(2),
+                Color32::from_rgb(0x2E, 0x7D, 0x5B),
+            );
             painter.text(
                 center,
                 Align2::CENTER_CENTER,
@@ -224,7 +259,11 @@ pub fn paint_shell_icon(painter: &Painter, center: Pos2, kind: ShellKind) {
         ShellKind::Fish => {
             // Teal-blue rounded square with crisp `>` glyph
             let rect = Rect::from_center_size(center, vec2(13.0, 12.0));
-            painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x1E, 0x88, 0xA8));
+            painter.rect_filled(
+                rect,
+                CornerRadius::same(2),
+                Color32::from_rgb(0x1E, 0x88, 0xA8),
+            );
             painter.text(
                 center,
                 Align2::CENTER_CENTER,
@@ -249,7 +288,10 @@ pub fn paint_gear_icon(painter: &Painter, center: Pos2, radius: f32, color: Colo
         let (sin_a, cos_a) = angle.sin_cos();
         painter.line_segment(
             [
-                pos2(center.x + cos_a * tooth_start, center.y + sin_a * tooth_start),
+                pos2(
+                    center.x + cos_a * tooth_start,
+                    center.y + sin_a * tooth_start,
+                ),
                 pos2(center.x + cos_a * tooth_end, center.y + sin_a * tooth_end),
             ],
             tooth_stroke,
@@ -288,21 +330,34 @@ fn paint_brand_badge(painter: &Painter, bar_rect: Rect) {
     // Crisp `>_` glyph inside the 18x18 icon
     let s = Stroke::new(1.5_f32, accent);
     painter.line_segment(
-        [pos2(icon_center.x - 4.6, icon_center.y - 3.2), pos2(icon_center.x - 1.0, icon_center.y)],
+        [
+            pos2(icon_center.x - 4.6, icon_center.y - 3.2),
+            pos2(icon_center.x - 1.0, icon_center.y),
+        ],
         s,
     );
     painter.line_segment(
-        [pos2(icon_center.x - 4.6, icon_center.y + 3.2), pos2(icon_center.x - 1.0, icon_center.y)],
+        [
+            pos2(icon_center.x - 4.6, icon_center.y + 3.2),
+            pos2(icon_center.x - 1.0, icon_center.y),
+        ],
         s,
     );
     painter.line_segment(
-        [pos2(icon_center.x + 0.6, icon_center.y + 3.2), pos2(icon_center.x + 4.8, icon_center.y + 3.2)],
+        [
+            pos2(icon_center.x + 0.6, icon_center.y + 3.2),
+            pos2(icon_center.x + 4.8, icon_center.y + 3.2),
+        ],
         Stroke::new(1.6_f32, accent),
     );
 
     // `da` (zinc white) + `X` (coral accent) wordmark
     let word_font = FontId::new(14.5, FontFamily::Proportional);
-    let da_galley = painter.layout_no_wrap("da".to_owned(), word_font.clone(), color32(theme::FG_DEFAULT));
+    let da_galley = painter.layout_no_wrap(
+        "da".to_owned(),
+        word_font.clone(),
+        color32(theme::FG_DEFAULT),
+    );
     let x_galley = painter.layout_no_wrap("X".to_owned(), word_font, accent);
     let word_x = badge_rect.right() + 7.5;
     let da_y = bar_rect.center().y - da_galley.size().y * 0.5;
@@ -356,9 +411,16 @@ pub fn show_titlebar(
     paint_brand_badge(&painter, bar_rect);
     let brand_rect = Rect::from_min_max(
         bar_rect.min,
-        pos2((bar_rect.left() + 78.0).min(bar_rect.right()), bar_rect.bottom()),
+        pos2(
+            (bar_rect.left() + 78.0).min(bar_rect.right()),
+            bar_rect.bottom(),
+        ),
     );
-    let brand_resp = ui.interact(brand_rect, Id::new("dax_brand_drag"), Sense::click_and_drag());
+    let brand_resp = ui.interact(
+        brand_rect,
+        Id::new("dax_brand_drag"),
+        Sense::click_and_drag(),
+    );
     if brand_resp.double_clicked() {
         ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
     } else if brand_resp.drag_started_by(PointerButton::Primary) {
@@ -401,7 +463,8 @@ pub fn show_titlebar(
     };
 
     for (idx, tab) in tabs.iter().enumerate() {
-        let tab_rect = Rect::from_min_max(pos2(cursor_x, tab_top), pos2(cursor_x + tab_w, tab_bottom));
+        let tab_rect =
+            Rect::from_min_max(pos2(cursor_x, tab_top), pos2(cursor_x + tab_w, tab_bottom));
         let close_rect = Rect::from_center_size(
             pos2(tab_rect.right() - 16.0, tab_rect.center().y),
             vec2(20.0, 20.0),
@@ -430,7 +493,10 @@ pub fn show_titlebar(
         if tab.active {
             // Subtle top/side accent border on active tab for depth
             painter.rect_stroke(
-                Rect::from_min_max(tab_rect.min, pos2(tab_rect.right(), tab_rect.bottom() + 2.0)),
+                Rect::from_min_max(
+                    tab_rect.min,
+                    pos2(tab_rect.right(), tab_rect.bottom() + 2.0),
+                ),
                 tab_rounding,
                 Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
                 StrokeKind::Inside,
@@ -499,8 +565,14 @@ pub fn show_titlebar(
         let xc = close_rect.center();
         let xd = 3.6;
         let x_stroke = Stroke::new(1.25_f32, x_color);
-        painter.line_segment([pos2(xc.x - xd, xc.y - xd), pos2(xc.x + xd, xc.y + xd)], x_stroke);
-        painter.line_segment([pos2(xc.x + xd, xc.y - xd), pos2(xc.x - xd, xc.y + xd)], x_stroke);
+        painter.line_segment(
+            [pos2(xc.x - xd, xc.y - xd), pos2(xc.x + xd, xc.y + xd)],
+            x_stroke,
+        );
+        painter.line_segment(
+            [pos2(xc.x + xd, xc.y - xd), pos2(xc.x - xd, xc.y + xd)],
+            x_stroke,
+        );
 
         if close_resp.clicked() || tab_resp.middle_clicked() {
             actions.close_tab = Some(idx);
@@ -513,8 +585,12 @@ pub fn show_titlebar(
 
     // `+` (new default tab) and `v` (profile menu dropdown) buttons
     let btn_y_center = bar_rect.center().y + 1.0;
-    let plus_rect = Rect::from_min_size(pos2(cursor_x + 4.0, btn_y_center - 13.0), vec2(27.0, 26.0));
-    let drop_rect = Rect::from_min_size(pos2(plus_rect.right() + 1.0, btn_y_center - 13.0), vec2(23.0, 26.0));
+    let plus_rect =
+        Rect::from_min_size(pos2(cursor_x + 4.0, btn_y_center - 13.0), vec2(27.0, 26.0));
+    let drop_rect = Rect::from_min_size(
+        pos2(plus_rect.right() + 1.0, btn_y_center - 13.0),
+        vec2(23.0, 26.0),
+    );
 
     let plus_resp = ui.interact(plus_rect, Id::new("dax_new_tab_btn"), Sense::click());
     let drop_resp = ui.interact(drop_rect, Id::new("dax_profile_drop_btn"), Sense::click());
@@ -538,11 +614,17 @@ pub fn show_titlebar(
         color32(theme::FG_DEFAULT)
     };
     painter.line_segment(
-        [pos2(plus_c.x - 4.5, plus_c.y), pos2(plus_c.x + 4.5, plus_c.y)],
+        [
+            pos2(plus_c.x - 4.5, plus_c.y),
+            pos2(plus_c.x + 4.5, plus_c.y),
+        ],
         Stroke::new(1.4_f32, plus_fg),
     );
     painter.line_segment(
-        [pos2(plus_c.x, plus_c.y - 4.5), pos2(plus_c.x, plus_c.y + 4.5)],
+        [
+            pos2(plus_c.x, plus_c.y - 4.5),
+            pos2(plus_c.x, plus_c.y + 4.5),
+        ],
         Stroke::new(1.4_f32, plus_fg),
     );
 
@@ -597,7 +679,11 @@ pub fn show_titlebar(
             pos2(drag_left, bar_rect.top()),
             pos2(settings_left, bar_rect.bottom()),
         );
-        let drag_resp = ui.interact(drag_rect, Id::new("dax_titlebar_drag"), Sense::click_and_drag());
+        let drag_resp = ui.interact(
+            drag_rect,
+            Id::new("dax_titlebar_drag"),
+            Sense::click_and_drag(),
+        );
         if drag_resp.double_clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
         } else if drag_resp.drag_started_by(PointerButton::Primary) {
@@ -649,9 +735,18 @@ pub fn show_titlebar(
     );
 
     // Window control buttons on the far right: Minimize, Maximize/Restore, Close
-    let min_rect = Rect::from_min_size(pos2(controls_left, bar_rect.top()), vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT));
-    let max_rect = Rect::from_min_size(pos2(min_rect.right(), bar_rect.top()), vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT));
-    let cls_rect = Rect::from_min_size(pos2(max_rect.right(), bar_rect.top()), vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT));
+    let min_rect = Rect::from_min_size(
+        pos2(controls_left, bar_rect.top()),
+        vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT),
+    );
+    let max_rect = Rect::from_min_size(
+        pos2(min_rect.right(), bar_rect.top()),
+        vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT),
+    );
+    let cls_rect = Rect::from_min_size(
+        pos2(max_rect.right(), bar_rect.top()),
+        vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT),
+    );
 
     let min_resp = ui.interact(min_rect, Id::new("dax_win_min"), Sense::click());
     let max_resp = ui.interact(max_rect, Id::new("dax_win_max"), Sense::click());
@@ -717,8 +812,14 @@ pub fn show_titlebar(
         color32(theme::FG_DEFAULT)
     };
     let close_stroke = Stroke::new(1.25_f32, close_fg);
-    painter.line_segment([pos2(cc.x - cd, cc.y - cd), pos2(cc.x + cd, cc.y + cd)], close_stroke);
-    painter.line_segment([pos2(cc.x + cd, cc.y - cd), pos2(cc.x - cd, cc.y + cd)], close_stroke);
+    painter.line_segment(
+        [pos2(cc.x - cd, cc.y - cd), pos2(cc.x + cd, cc.y + cd)],
+        close_stroke,
+    );
+    painter.line_segment(
+        [pos2(cc.x + cd, cc.y - cd), pos2(cc.x - cd, cc.y + cd)],
+        close_stroke,
+    );
     if cls_resp.clicked() {
         ctx.send_viewport_cmd(ViewportCommand::Close);
     }
@@ -752,10 +853,8 @@ pub fn show_titlebar(
                 frame.show(ui, |ui| {
                     ui.set_min_width(menu_width);
                     for profile in &visible_profiles {
-                        let (row_rect, row_resp) = ui.allocate_exact_size(
-                            vec2(menu_width, 30.0),
-                            Sense::click(),
-                        );
+                        let (row_rect, row_resp) =
+                            ui.allocate_exact_size(vec2(menu_width, 30.0), Sense::click());
                         let p = ui.painter_at(row_rect);
                         if row_resp.hovered() {
                             p.rect_filled(
@@ -764,7 +863,11 @@ pub fn show_titlebar(
                                 color32(theme::BG_TAB_HOVER),
                             );
                         }
-                        paint_shell_icon(&p, pos2(row_rect.left() + 14.0, row_rect.center().y), profile.kind);
+                        paint_shell_icon(
+                            &p,
+                            pos2(row_rect.left() + 14.0, row_rect.center().y),
+                            profile.kind,
+                        );
                         let label = if profile.name.is_empty() {
                             profile.kind.display_name()
                         } else {
@@ -795,7 +898,8 @@ pub fn show_titlebar(
                     }
 
                     // Divider before Markdown & Settings items
-                    let (div_rect, _) = ui.allocate_exact_size(vec2(menu_width, 9.0), Sense::hover());
+                    let (div_rect, _) =
+                        ui.allocate_exact_size(vec2(menu_width, 9.0), Sense::hover());
                     ui.painter().line_segment(
                         [
                             pos2(div_rect.left() + 6.0, div_rect.center().y),
@@ -805,10 +909,8 @@ pub fn show_titlebar(
                     );
 
                     // Open Markdown file row
-                    let (md_rect, md_resp) = ui.allocate_exact_size(
-                        vec2(menu_width, 30.0),
-                        Sense::click(),
-                    );
+                    let (md_rect, md_resp) =
+                        ui.allocate_exact_size(vec2(menu_width, 30.0), Sense::click());
                     let mp = ui.painter_at(md_rect);
                     if md_resp.hovered() {
                         mp.rect_filled(
@@ -843,10 +945,8 @@ pub fn show_titlebar(
                     }
 
                     // Settings row
-                    let (set_rect, set_resp) = ui.allocate_exact_size(
-                        vec2(menu_width, 30.0),
-                        Sense::click(),
-                    );
+                    let (set_rect, set_resp) =
+                        ui.allocate_exact_size(vec2(menu_width, 30.0), Sense::click());
                     let sp = ui.painter_at(set_rect);
                     if set_resp.hovered() {
                         sp.rect_filled(

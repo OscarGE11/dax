@@ -10,8 +10,8 @@ const allShells = [
 
 const guarantees = [
   {
-    title: '100% safe Rust',
-    body: 'Zero unsafe application code. Reproducible builds checked with cargo audit and clippy.',
+    title: 'Safe Rust core',
+    body: 'Safe Rust across terminal, parser, Markdown viewer, and UI (with one isolated macOS Finder FFI bridge). Locked & audited builds checked with cargo audit, cargo deny, and clippy.',
     icon: 'rust',
   },
   {
@@ -26,7 +26,7 @@ const guarantees = [
   },
   {
     title: 'Local-only Git & per-user install',
-    body: 'Bounded local .git reads and signed SHA256SUMS installers — no admin privileges required.',
+    body: 'Bounded local .git reads with SHA256SUMS & build provenance attestations — no admin privileges required.',
     icon: 'audit',
   },
 ];

@@ -8,7 +8,8 @@ export const dax = {
   repo: 'https://github.com/OscarGE11/dax',
   releases: 'https://github.com/OscarGE11/dax/releases/latest',
   issues: 'https://github.com/OscarGE11/dax/issues',
-  license: 'Open source',
+  security: 'https://github.com/OscarGE11/dax/blob/main/SECURITY.md',
+  license: 'MIT',
   buildCmd: 'cargo build --release --locked',
   cloneCmd: 'git clone https://github.com/OscarGE11/dax && cd dax',
 };
@@ -57,17 +58,17 @@ export const features = [
   {
     key: 'security',
     title: 'Secure by design',
-    body: '100% safe Rust, zero network access, zero telemetry, paste-jacking protection and no OSC 52 clipboard access.',
+    body: 'Safe Rust core, zero network access, zero telemetry, paste-jacking protection and no OSC 52 clipboard access.',
   },
 ];
 
 export const security = [
-  '100% safe Rust — no unsafe application code',
+  'Safe Rust core (#![deny(unsafe_code)]), with one isolated macOS Finder FFI bridge',
   'Zero network access, zero telemetry',
   'No OSC 52: output can’t touch your clipboard',
   'Bracketed paste + control-sequence stripping',
   'Local-only Git inspection, bounded .git reads',
-  'Audited builds: cargo audit, clippy, SHA256SUMS',
+  'Locked & audited builds: cargo audit, cargo deny, SBOM, SHA256SUMS & attestations',
 ];
 
 export const shells = {
@@ -85,7 +86,7 @@ export const shortcuts = [
 ];
 
 export const stats = [
-  { value: '100%', label: 'safe Rust' },
+  { value: 'Safe', label: 'Rust core' },
   { value: '0', label: 'telemetry calls' },
   { value: '6', label: 'shells supported' },
   { value: '0', label: 'fonts to install' },

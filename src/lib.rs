@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 pub mod config;
 pub mod ipc;
 pub mod macos_open;

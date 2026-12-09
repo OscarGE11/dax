@@ -3,11 +3,11 @@
 use std::path::Path;
 
 use eframe::egui::{
-    self, Align2, Area, Color32, CornerRadius, FontFamily, FontId, Id, Margin, Order, Pos2, Rect,
-    Sense, Stroke, StrokeKind, pos2, vec2,
+    self, pos2, vec2, Align2, Area, Color32, CornerRadius, FontFamily, FontId, Id, Margin, Order,
+    Pos2, Rect, Sense, Stroke, StrokeKind,
 };
 
-use crate::types::{ShellKind, ShellProfile, theme};
+use crate::types::{theme, ShellKind, ShellProfile};
 use crate::ui::pills::color32;
 use crate::ui::titlebar::{paint_gear_icon, paint_shell_icon};
 
@@ -128,8 +128,14 @@ pub fn show_settings_modal(
                     color32(theme::FG_MUTED)
                 };
                 let x_stroke = Stroke::new(1.3_f32, x_fg);
-                hp.line_segment([pos2(xc.x - xd, xc.y - xd), pos2(xc.x + xd, xc.y + xd)], x_stroke);
-                hp.line_segment([pos2(xc.x + xd, xc.y - xd), pos2(xc.x - xd, xc.y + xd)], x_stroke);
+                hp.line_segment(
+                    [pos2(xc.x - xd, xc.y - xd), pos2(xc.x + xd, xc.y + xd)],
+                    x_stroke,
+                );
+                hp.line_segment(
+                    [pos2(xc.x + xd, xc.y - xd), pos2(xc.x - xd, xc.y + xd)],
+                    x_stroke,
+                );
                 if close_resp.clicked() {
                     actions.close = true;
                 }
@@ -258,7 +264,10 @@ pub fn show_settings_modal(
                             };
                             let text_clip = Rect::from_min_max(
                                 pos2(text_left, row_rect.top() + 4.0),
-                                pos2((row_rect.right() - right_reserve).max(text_left + 40.0), row_rect.bottom() - 4.0),
+                                pos2(
+                                    (row_rect.right() - right_reserve).max(text_left + 40.0),
+                                    row_rect.bottom() - 4.0,
+                                ),
                             );
                             let tp = ui.painter_at(text_clip);
                             let name_color = if profile.available {

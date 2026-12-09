@@ -1,0 +1,74 @@
+# Changelog
+
+All notable changes to **daX** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.5.2] - 2026-12-09
+
+### Fixed
+- Replaced collapsed `egui::Grid` Markdown tables with explicit column width measurement, water-filling layout, full-width row styling, and regression tests.
+
+### Changed
+- Linked the official daX website in `README.md`.
+
+## [0.5.1] - 2026-12-09
+
+### Fixed
+- Prevented terminal keyboard input from activating titlebar buttons, with regression coverage for tab creation and window closure during terminal typing.
+
+## [0.5.0] - 2026-12-09
+
+### Added
+- Applied the Graphite & Coral theme across daX (`types`, `titlebar`, `pills`, `settings`, `markdown_view`) and refreshed app icons.
+- Added styled Windows Inno Setup installer artwork and layout.
+- Added the Astro landing website (`landing/`).
+
+## [0.4.2] - 2026-12-09
+
+### Fixed
+- Added a macOS `application:openURLs:` delegate bridge (`src/macos_open.rs`) so Finder double-click and *Open With → daX* open Markdown files directly in daX.
+- Updated macOS C-string literals in `src/macos_open.rs` to satisfy `clippy`.
+
+## [0.4.1] - 2026-12-09
+
+### Fixed
+- Embedded multi-resolution app icon and executable metadata into `dax.exe` on Windows (`build.rs`).
+- Fixed Windows *Open With* registry entries in the Inno Setup installer.
+
+## [0.4.0] - 2026-12-09
+
+### Added
+- Built-in read-only Markdown viewer with GitHub-Flavored Markdown rendering, pure-Rust syntax highlighting, collapsible Outline (TOC) sidebar, inline Find, live auto-reload, Raw view toggle, and one-click *Open terminal here*.
+- Drag-and-drop file opening, single-instance IPC tab forwarding, and OS `.md`/`.markdown` file associations.
+
+## [0.3.0] - 2026-12-09
+
+### Added
+- Cross-platform Settings window (`Cmd+,` on macOS, `Ctrl+,` on Windows) with persistent default shell selection in `settings.toml`.
+
+### Fixed
+- Fixed macOS Zsh Powerline prompt pills.
+
+## [0.2.0] - 2026-12-08
+
+### Added
+- Native macOS (Apple Silicon) support with Zsh, Bash, and Fish hooks, `Cmd` shortcuts, and `daX.app` `.dmg` packaging.
+- Windows Inno Setup per-user installer packaging in GitHub Releases.
+
+## [0.1.0] - 2026-12-08
+
+### Added
+- Initial native Rust terminal implementation with Windows ConPTY, VTE grid, rounded borderless window, and GPU-rendered 2-pill CWD/Git Powerline prompt.
+- Security hardening for paste handling, shell discovery, and local-only Git inspection, plus `Cargo.lock` tracking and CI/release workflows.
+
+[0.5.2]: https://github.com/OscarGE11/dax/compare/v0.5.1...v0.5.2
+[0.5.1]: https://github.com/OscarGE11/dax/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/OscarGE11/dax/compare/v0.4.2...v0.5.0
+[0.4.2]: https://github.com/OscarGE11/dax/compare/v0.4.1...v0.4.2
+[0.4.1]: https://github.com/OscarGE11/dax/compare/v0.4.0...v0.4.1
+[0.4.0]: https://github.com/OscarGE11/dax/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/OscarGE11/dax/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/OscarGE11/dax/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/OscarGE11/dax/releases/tag/v0.1.0
