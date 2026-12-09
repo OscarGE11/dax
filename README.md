@@ -1,5 +1,7 @@
 # daX — Fast Native Rust Terminal for Windows & macOS
 
+[Official daX website](https://dax-landing.geoscar1100.workers.dev/)
+
 **daX** (*dash + X*) is a lightweight, blazing-fast, 100% safe native Rust terminal emulator for **Windows** and **macOS (Apple Silicon)** with:
 - Built-in Powerline pill prompt (**CWD** + optional **Git branch** / exit status chevron) rendered natively on the GPU — **no OhMyPosh, OhMyZsh, or Nerd Fonts required**.
 - Dark borderless rounded window with integrated tab bar (`+`, shell profile selector `v`, Settings gear, window controls).
