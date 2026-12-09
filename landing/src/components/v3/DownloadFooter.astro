@@ -11,7 +11,7 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
         Install daX in <span class="grad-inline">seconds</span>
       </h2>
       <p class="section-sub">
-        v{dax.version} installers on GitHub Releases with <code class="inline-code">SHA256SUMS</code>. No admin rights required.
+        v{dax.version} installers on GitHub Releases with <code class="inline-code">SHA256SUMS</code> and build provenance attestations. No admin rights required.
       </p>
     </div>
 
@@ -55,6 +55,22 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
         <span>Copy</span>
       </button>
     </div>
+
+    <aside class="verify-notice" aria-label="Release verification notice">
+      <div class="notice-ico" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3 4.5 6v5.5c0 4.7 3.2 8.7 7.5 9.8 4.3-1.1 7.5-5.1 7.5-9.8V6L12 3Z" />
+          <path d="M12 9v4" />
+          <circle cx="12" cy="16.5" r="0.6" fill="currentColor" />
+        </svg>
+      </div>
+      <div class="notice-body">
+        <p class="notice-title">Unsigned release binaries &amp; verification</p>
+        <p class="notice-text">
+          Official installers are published on GitHub Releases and are not yet signed with a paid Windows Authenticode certificate or notarized with an Apple Developer ID, so Windows SmartScreen or macOS Gatekeeper may warn on first launch. Keep OS protections enabled — verify downloads using <code class="inline-code">SHA256SUMS.txt</code> and <code class="inline-code">gh attestation verify &lt;installer&gt; --repo OscarGE11/dax</code>, or compile locally from source.
+        </p>
+      </div>
+    </aside>
   </div>
 </section>
 
@@ -63,12 +79,13 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
     <a href="#top" class="foot-logo">
       <DaxLogo size={24} />
       <span>{dax.name}</span>
-      <span class="foot-meta">v{dax.version} · 100% Safe Rust</span>
+      <span class="foot-meta">v{dax.version} · Safe Rust Core · {dax.license}</span>
     </a>
 
     <nav class="foot-links" aria-label="Footer">
       <a href={dax.repo} target="_blank" rel="noopener noreferrer">GitHub</a>
       <a href={dax.releases} target="_blank" rel="noopener noreferrer">Releases</a>
+      <a href={dax.security} target="_blank" rel="noopener noreferrer">Security</a>
       <a href={dax.issues} target="_blank" rel="noopener noreferrer">Issues</a>
     </nav>
   </div>
@@ -256,6 +273,44 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
     color: #ccfbf1;
   }
 
+  .verify-notice {
+    margin-top: 20px;
+    padding: 18px 20px;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+  }
+  .notice-ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    color: var(--accent-3);
+    background: var(--badge-bg);
+    border: 1px solid var(--badge-border);
+  }
+  .notice-body {
+    min-width: 0;
+  }
+  .notice-title {
+    margin: 0 0 4px;
+    font-family: var(--font-display);
+    font-size: 14px;
+    font-weight: 650;
+    color: var(--text);
+  }
+  .notice-text {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+
   .footer {
     border-top: 1px solid rgba(255, 255, 255, 0.06);
     padding: 32px 24px;
@@ -305,6 +360,7 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
     .section { padding: 76px 16px 84px; }
     .dl-card { padding: 22px; }
     .cmd-text { font-size: 11.5px; }
+    .verify-notice { padding: 16px; }
     .footer { padding: 28px 16px; }
   }
 </style>
