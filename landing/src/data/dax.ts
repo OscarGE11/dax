@@ -4,7 +4,7 @@ export const dax = {
   tagline: 'The fast, native Rust terminal for Windows & macOS',
   pitch:
     'A GPU-rendered terminal with a built-in Powerline prompt, tabs, a Markdown viewer and zero telemetry. No OhMyPosh, no OhMyZsh, no Nerd Fonts. Just open it.',
-  version: '0.5.2',
+  version: '0.5.3',
   repo: 'https://github.com/OscarGE11/dax',
   releases: 'https://github.com/OscarGE11/dax/releases/latest',
   issues: 'https://github.com/OscarGE11/dax/issues',

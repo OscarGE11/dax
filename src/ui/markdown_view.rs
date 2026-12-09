@@ -1847,15 +1847,21 @@ fn render_table(
                                 (row_rect.bottom() - cell_pad_y).max(row_rect.top() + cell_pad_y + 1.0),
                             ),
                         );
-                        ui.allocate_new_ui(
+                        let cell_clip_rect = Rect::from_min_max(
+                            pos2(x + 2.0, row_rect.top() + 1.0),
+                            pos2(
+                                (x + cw - 2.0).max(x + 3.0),
+                                (row_rect.bottom() - 1.0).max(row_rect.top() + 2.0),
+                            ),
+                        );
+                        let mut cell_ui = ui.new_child(
                             UiBuilder::new()
+                                .id_salt(("dax_md_cell", block_idx, row_idx, ci))
                                 .max_rect(cell_content_rect)
                                 .layout(Layout::top_down(cell.align)),
-                            |ui| {
-                                ui.set_clip_rect(cell_content_rect.intersect(ui.clip_rect()));
-                                render_galley_with_links(ui, cell.galley, &cell.links, events);
-                            },
                         );
+                        cell_ui.set_clip_rect(cell_clip_rect.intersect(cell_ui.clip_rect()));
+                        render_galley_with_links(&mut cell_ui, cell.galley, &cell.links, events);
 
                         x += cw;
                     }
@@ -2295,6 +2301,81 @@ mod tests {
             rendered_rect.height() < 260.0,
             "table height {} looks collapsed/over-wrapped",
             rendered_rect.height()
+        );
+    }
+
+    #[test]
+    fn table_multiline_rows_do_not_overlap_when_last_column_is_short() {
+        let single_line_src = "\
+| Mecanismo | Beneficio | Elimina avisos |
+| :--- | :--- | :--- |
+| SHA-256 | Corto | No |
+| Attestations | Corto | No |
+| Auditoria | Corto | No |
+";
+        let multiline_src = "\
+| Mecanismo | Beneficio | Elimina avisos |
+| :--- | :--- | :--- |
+| SHA-256 | Integridad respecto al hash publicado y verificable en cada release oficial | No |
+| Attestations | Procedencia verificable del artefacto y su build completo en GitHub Actions | No |
+| Auditoria | Deteccion de vulnerabilidades conocidas en dependencias de Rust y sistema | No |
+";
+        let render_height = |src: &str| -> f32 {
+            let doc = parse_markdown(src);
+            let table = doc
+                .blocks
+                .iter()
+                .find(|b| matches!(b, Block::Table { .. }))
+                .expect("expected parsed table block");
+            let ctx = egui::Context::default();
+            crate::ui::configure_fonts(&ctx);
+            let mut height = 0.0_f32;
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 900.0))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut events = RenderEvents::default();
+                        let col_w = 600.0;
+                        ui.set_width(col_w);
+                        let resp = ui.scope(|ui| {
+                            if let Block::Table {
+                                alignments,
+                                headers,
+                                rows,
+                            } = table
+                            {
+                                render_table(
+                                    ui,
+                                    0,
+                                    alignments,
+                                    headers,
+                                    rows,
+                                    1.0,
+                                    col_w,
+                                    "",
+                                    false,
+                                    &mut events,
+                                );
+                            }
+                        });
+                        height = resp.response.rect.height();
+                    });
+                },
+            );
+            height
+        };
+
+        let h_single = render_height(single_line_src);
+        let h_multi = render_height(multiline_src);
+
+        // Three body rows each wrap to 2+ lines in the middle column while the last column
+        // stays a single line ("No"), so total height must grow by at least ~3 extra lines.
+        assert!(
+            h_multi >= h_single + 40.0,
+            "multiline rows overlapped instead of expanding vertically: single={h_single}, multi={h_multi}"
         );
     }
 }
