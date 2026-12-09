@@ -1455,73 +1455,18 @@ fn render_block(
             headers,
             rows,
         } => {
-            ui.add_space(4.0);
-            Frame::NONE
-                .fill(color32(theme::BG_TITLEBAR))
-                .stroke(Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)))
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(Margin::same(10))
-                .show(ui, |ui| {
-                    ScrollArea::horizontal()
-                        .id_salt(("dax_md_table_hscroll", block_idx))
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            egui::Grid::new(("dax_md_table", block_idx))
-                                .striped(true)
-                                .spacing(vec2(18.0, 8.0))
-                                .show(ui, |ui| {
-                                    // Header row
-                                    for (ci, cell) in headers.iter().enumerate() {
-                                        let align = table_cell_align(alignments.get(ci).copied());
-                                        ui.with_layout(Layout::top_down(align), |ui| {
-                                            render_inlines(
-                                                ui,
-                                                cell,
-                                                InlineStyle {
-                                                    size: 13.5 * scale,
-                                                    color: Color32::from_rgb(0xF4, 0xF6, 0xFA),
-                                                    bold: true,
-                                                    italic: false,
-                                                    strike: false,
-                                                    is_link: false,
-                                                },
-                                                query,
-                                                is_active_hit,
-                                                events,
-                                            );
-                                        });
-                                    }
-                                    ui.end_row();
-
-                                    // Data rows
-                                    for row in rows {
-                                        for (ci, cell) in row.iter().enumerate() {
-                                            let align =
-                                                table_cell_align(alignments.get(ci).copied());
-                                            ui.with_layout(Layout::top_down(align), |ui| {
-                                                render_inlines(
-                                                    ui,
-                                                    cell,
-                                                    InlineStyle {
-                                                        size: 13.5 * scale,
-                                                        color: color32(theme::FG_DEFAULT),
-                                                        bold: false,
-                                                        italic: false,
-                                                        strike: false,
-                                                        is_link: false,
-                                                    },
-                                                    query,
-                                                    is_active_hit,
-                                                    events,
-                                                );
-                                            });
-                                        }
-                                        ui.end_row();
-                                    }
-                                });
-                        });
-                });
-            ui.add_space(14.0);
+            render_table(
+                ui,
+                block_idx,
+                alignments,
+                headers,
+                rows,
+                scale,
+                col_w,
+                query,
+                is_active_hit,
+                events,
+            );
         }
 
         Block::Image { alt, url, .. } => {
@@ -1579,6 +1524,354 @@ fn render_block(
             ui.add_space(14.0);
         }
     }
+}
+
+struct PreparedTableCell {
+    galley: std::sync::Arc<egui::Galley>,
+    links: Vec<LinkRegion>,
+    align: Align,
+}
+
+struct PreparedTableRow {
+    is_header: bool,
+    body_index: usize,
+    cells: Vec<PreparedTableCell>,
+    height: f32,
+}
+
+/// Compute optimal column widths for a Markdown table from each column's natural
+/// (single-line) width and the available viewport width.
+///
+/// - When all columns fit naturally inside `available_w`, distribute leftover
+///   space proportionally so the table fills the reading width with zero wrapping.
+/// - When natural widths exceed `available_w` but comfortable minimums still fit,
+///   lock narrow columns at their natural width (water-filling) and wrap wider
+///   columns proportionally within `available_w`.
+/// - When even the minimum readable column widths exceed `available_w` (many
+///   columns), size each column comfortably (capped at `max_scroll_col_w`) so
+///   horizontal scrolling works cleanly without crushing text.
+fn compute_table_column_widths(
+    natural_widths: &[f32],
+    available_w: f32,
+    min_col_w: f32,
+    min_wrap_col_w: f32,
+    max_scroll_col_w: f32,
+) -> Vec<f32> {
+    let n = natural_widths.len();
+    if n == 0 {
+        return Vec::new();
+    }
+
+    let nat: Vec<f32> = natural_widths.iter().map(|&w| w.max(min_col_w)).collect();
+    let mins: Vec<f32> = nat
+        .iter()
+        .map(|&w| w.min(min_wrap_col_w).max(min_col_w))
+        .collect();
+
+    let total_nat: f32 = nat.iter().sum();
+    let total_min: f32 = mins.iter().sum();
+
+    if total_nat <= available_w {
+        let extra = available_w - total_nat;
+        return nat
+            .iter()
+            .map(|&w| w + extra * (w / total_nat.max(1.0)))
+            .collect();
+    }
+
+    if total_min > available_w {
+        let cap = max_scroll_col_w.max(min_wrap_col_w);
+        return nat
+            .iter()
+            .zip(mins.iter())
+            .map(|(&w, &m)| w.clamp(m, cap.max(m)))
+            .collect();
+    }
+
+    let mut locked = vec![false; n];
+    let mut widths = vec![0.0_f32; n];
+    let mut remaining = available_w;
+
+    loop {
+        let unlocked_count = locked.iter().filter(|&&is_locked| !is_locked).count();
+        if unlocked_count == 0 {
+            break;
+        }
+        let fair_share = remaining / unlocked_count as f32;
+        let mut locked_any = false;
+        for i in 0..n {
+            if !locked[i] && nat[i] <= fair_share {
+                widths[i] = nat[i];
+                locked[i] = true;
+                remaining -= nat[i];
+                locked_any = true;
+            }
+        }
+        if !locked_any {
+            break;
+        }
+    }
+
+    let unlocked_min_sum: f32 = (0..n).filter(|&i| !locked[i]).map(|i| mins[i]).sum();
+    let extra = (remaining - unlocked_min_sum).max(0.0);
+    let total_deficit: f32 = (0..n)
+        .filter(|&i| !locked[i])
+        .map(|i| (nat[i] - mins[i]).max(1.0))
+        .sum();
+
+    for i in 0..n {
+        if !locked[i] {
+            let deficit = (nat[i] - mins[i]).max(1.0);
+            widths[i] = mins[i] + extra * (deficit / total_deficit.max(1.0));
+        }
+    }
+
+    widths
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_table(
+    ui: &mut egui::Ui,
+    block_idx: usize,
+    alignments: &[TableAlign],
+    headers: &[Vec<Inline>],
+    rows: &[Vec<Vec<Inline>>],
+    scale: f32,
+    col_w: f32,
+    query: &str,
+    is_active_hit: bool,
+    events: &mut RenderEvents,
+) {
+    let num_cols = headers
+        .len()
+        .max(rows.iter().map(Vec::len).max().unwrap_or(0))
+        .max(alignments.len());
+    if num_cols == 0 {
+        return;
+    }
+
+    let font_sz = 13.5 * scale;
+    let cell_pad_x = (14.0 * scale).clamp(10.0, 20.0);
+    let cell_pad_y = (8.5 * scale).clamp(6.0, 14.0);
+    let min_col_w = (44.0 * scale).max(36.0);
+    let min_wrap_col_w = (120.0 * scale).clamp(96.0, 180.0);
+    let max_scroll_col_w = (320.0 * scale).clamp(240.0, 460.0);
+
+    let header_style = InlineStyle {
+        size: font_sz,
+        color: Color32::from_rgb(0xF4, 0xF6, 0xFA),
+        bold: true,
+        italic: false,
+        strike: false,
+        is_link: false,
+    };
+    let body_style = InlineStyle {
+        size: font_sz,
+        color: color32(theme::FG_DEFAULT),
+        bold: false,
+        italic: false,
+        strike: false,
+        is_link: false,
+    };
+
+    // Pass 1: Measure natural single-line width of each column across header and body rows.
+    let mut natural_widths = vec![min_col_w; num_cols];
+    let measure_unwrapped = |ui: &egui::Ui, inlines: &[Inline], style: InlineStyle| -> f32 {
+        if inlines.is_empty() {
+            return 0.0;
+        }
+        let mut job = LayoutJob::default();
+        job.wrap.max_width = f32::INFINITY;
+        let mut links = Vec::new();
+        let mut char_cursor = 0usize;
+        build_inline_job(
+            inlines,
+            style,
+            query,
+            is_active_hit,
+            &mut job,
+            &mut links,
+            &mut char_cursor,
+        );
+        ui.fonts(|f| f.layout_job(job).size().x)
+    };
+
+    for (ci, cell) in headers.iter().enumerate() {
+        let w = measure_unwrapped(ui, cell, header_style).ceil() + cell_pad_x * 2.0 + 2.0;
+        natural_widths[ci] = natural_widths[ci].max(w);
+    }
+    for row in rows {
+        for (ci, cell) in row.iter().enumerate() {
+            let w = measure_unwrapped(ui, cell, body_style).ceil() + cell_pad_x * 2.0 + 2.0;
+            natural_widths[ci] = natural_widths[ci].max(w);
+        }
+    }
+
+    let inner_avail_w = (col_w - 2.0).max(160.0);
+    let col_widths = compute_table_column_widths(
+        &natural_widths,
+        inner_avail_w,
+        min_col_w,
+        min_wrap_col_w,
+        max_scroll_col_w,
+    );
+    let table_w: f32 = col_widths.iter().sum();
+    let needs_hscroll = table_w > inner_avail_w + 0.5;
+
+    // Pass 2: Pre-layout every cell at its resolved column width to compute exact row heights.
+    let prepare_row = |ui: &egui::Ui,
+                       cells: &[Vec<Inline>],
+                       style: InlineStyle,
+                       is_header: bool,
+                       body_index: usize|
+     -> PreparedTableRow {
+        let mut prepared_cells = Vec::with_capacity(num_cols);
+        let mut max_text_h = font_sz * 1.25;
+
+        for (ci, &col_width) in col_widths.iter().enumerate() {
+            let align = table_cell_align(alignments.get(ci).copied());
+            let content_w = (col_width - cell_pad_x * 2.0).max(16.0);
+            let mut job = LayoutJob::default();
+            job.wrap.max_width = content_w;
+            job.halign = align;
+            let mut links = Vec::new();
+            let mut char_cursor = 0usize;
+
+            if let Some(inlines) = cells.get(ci) {
+                build_inline_job(
+                    inlines,
+                    style,
+                    query,
+                    is_active_hit,
+                    &mut job,
+                    &mut links,
+                    &mut char_cursor,
+                );
+            }
+
+            let galley = ui.fonts(|f| f.layout_job(job));
+            max_text_h = max_text_h.max(galley.size().y);
+            prepared_cells.push(PreparedTableCell {
+                galley,
+                links,
+                align,
+            });
+        }
+
+        PreparedTableRow {
+            is_header,
+            body_index,
+            cells: prepared_cells,
+            height: max_text_h + cell_pad_y * 2.0,
+        }
+    };
+
+    let mut prepared_rows = Vec::with_capacity(rows.len() + usize::from(!headers.is_empty()));
+    if !headers.is_empty() {
+        prepared_rows.push(prepare_row(ui, headers, header_style, true, 0));
+    }
+    for (ri, row) in rows.iter().enumerate() {
+        prepared_rows.push(prepare_row(ui, row, body_style, false, ri));
+    }
+    let total_rows = prepared_rows.len();
+
+    // Pass 3: Render card frame and full-width rows with subtle dividers and zebra striping.
+    ui.add_space(4.0);
+    Frame::NONE
+        .fill(color32(theme::BG_TITLEBAR))
+        .stroke(Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(1))
+        .show(ui, |ui| {
+            ui.set_width(inner_avail_w);
+
+            let render_rows = |ui: &mut egui::Ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                let header_bg = Color32::from_rgb(0x21, 0x24, 0x2A);
+                let stripe_bg = Color32::from_rgb(0x1D, 0x1F, 0x24);
+                let header_sep = Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE));
+                let row_sep = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0x34, 0x37, 0x3D, 130));
+                let col_sep = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0x34, 0x37, 0x3D, 75));
+
+                for (row_idx, row) in prepared_rows.into_iter().enumerate() {
+                    let (_, row_rect) = ui.allocate_space(vec2(table_w, row.height));
+                    let is_first = row_idx == 0;
+                    let is_last = row_idx + 1 == total_rows;
+
+                    let fill = if row.is_header {
+                        Some(header_bg)
+                    } else if row.body_index % 2 == 1 {
+                        Some(stripe_bg)
+                    } else {
+                        None
+                    };
+
+                    let painter = ui.painter();
+                    if let Some(bg) = fill {
+                        let rounding = if needs_hscroll {
+                            CornerRadius::ZERO
+                        } else {
+                            CornerRadius {
+                                nw: if is_first { 7 } else { 0 },
+                                ne: if is_first { 7 } else { 0 },
+                                sw: if is_last { 7 } else { 0 },
+                                se: if is_last { 7 } else { 0 },
+                            }
+                        };
+                        painter.rect_filled(row_rect, rounding, bg);
+                    }
+
+                    if !is_last {
+                        let sep = if row.is_header { header_sep } else { row_sep };
+                        let y = row_rect.bottom() - 0.5;
+                        painter.line_segment(
+                            [pos2(row_rect.left(), y), pos2(row_rect.right(), y)],
+                            sep,
+                        );
+                    }
+
+                    let mut x = row_rect.left();
+                    for (ci, cell) in row.cells.into_iter().enumerate() {
+                        let cw = col_widths[ci];
+                        if ci > 0 {
+                            ui.painter().line_segment(
+                                [pos2(x, row_rect.top()), pos2(x, row_rect.bottom())],
+                                col_sep,
+                            );
+                        }
+
+                        let cell_content_rect = Rect::from_min_max(
+                            pos2(x + cell_pad_x, row_rect.top() + cell_pad_y),
+                            pos2(
+                                (x + cw - cell_pad_x).max(x + cell_pad_x + 1.0),
+                                (row_rect.bottom() - cell_pad_y).max(row_rect.top() + cell_pad_y + 1.0),
+                            ),
+                        );
+                        ui.allocate_new_ui(
+                            UiBuilder::new()
+                                .max_rect(cell_content_rect)
+                                .layout(Layout::top_down(cell.align)),
+                            |ui| {
+                                ui.set_clip_rect(cell_content_rect.intersect(ui.clip_rect()));
+                                render_galley_with_links(ui, cell.galley, &cell.links, events);
+                            },
+                        );
+
+                        x += cw;
+                    }
+                }
+            };
+
+            if needs_hscroll {
+                ScrollArea::horizontal()
+                    .id_salt(("dax_md_table_hscroll", block_idx))
+                    .auto_shrink([false, true])
+                    .show(ui, render_rows);
+            } else {
+                render_rows(ui);
+            }
+        });
+    ui.add_space(14.0);
 }
 
 fn table_cell_align(align: Option<TableAlign>) -> Align {
@@ -1640,6 +1933,20 @@ fn render_inlines(
     }
 
     let galley = ui.fonts(|f| f.layout_job(job));
+    render_galley_with_links(ui, galley, &links, events);
+}
+
+fn render_galley_with_links(
+    ui: &mut egui::Ui,
+    galley: std::sync::Arc<egui::Galley>,
+    links: &[LinkRegion],
+    events: &mut RenderEvents,
+) {
+    if links.is_empty() {
+        ui.add(egui::Label::new(WidgetText::Galley(galley)).selectable(true));
+        return;
+    }
+
     let resp = ui.add(
         egui::Label::new(WidgetText::Galley(galley.clone()))
             .sense(Sense::click())
@@ -1647,7 +1954,12 @@ fn render_inlines(
     );
 
     if let Some(hover_pos) = resp.hover_pos() {
-        let local = hover_pos - resp.rect.min;
+        let galley_pos = match galley.job.halign {
+            Align::LEFT => resp.rect.left_top(),
+            Align::Center => resp.rect.center_top(),
+            Align::RIGHT => resp.rect.right_top(),
+        };
+        let local = hover_pos - galley_pos;
         let cursor = galley.cursor_from_pos(local);
         let idx = cursor.ccursor.index;
         if let Some(region) = links
@@ -1879,4 +2191,110 @@ pub fn paint_drop_overlay(
                 color32(theme::FG_MUTED),
             );
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_column_widths_expand_when_natural_fits() {
+        let widths = compute_table_column_widths(&[200.0, 320.0, 180.0], 800.0, 44.0, 120.0, 320.0);
+        assert_eq!(widths.len(), 3);
+        let sum: f32 = widths.iter().sum();
+        assert!((sum - 800.0).abs() < 0.01, "expected sum 800.0, got {sum}");
+        assert!(widths[0] > 200.0);
+        assert!(widths[1] > 320.0);
+        assert!(widths[2] > 180.0);
+        assert!(widths[1] > widths[0] && widths[0] > widths[2]);
+    }
+
+    #[test]
+    fn table_column_widths_water_fill_protects_short_columns() {
+        let widths = compute_table_column_widths(&[110.0, 900.0, 75.0], 800.0, 44.0, 120.0, 320.0);
+        let sum: f32 = widths.iter().sum();
+        assert!((sum - 800.0).abs() < 0.01, "expected sum 800.0, got {sum}");
+        assert!((widths[0] - 110.0).abs() < 0.01);
+        assert!((widths[2] - 75.0).abs() < 0.01);
+        assert!((widths[1] - 615.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn table_column_widths_overflow_to_horizontal_scroll_when_many_columns() {
+        let natural = [150.0, 220.0, 180.0, 450.0, 160.0, 140.0, 200.0, 240.0];
+        let widths = compute_table_column_widths(&natural, 760.0, 44.0, 120.0, 320.0);
+        let sum: f32 = widths.iter().sum();
+        assert!(sum > 760.0, "expected horizontal scroll overflow, got {sum}");
+        assert!(widths.iter().all(|w| (120.0..=320.0).contains(w)));
+        assert!((widths[3] - 320.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn table_renders_without_collapsing_columns_in_egui() {
+        let src = "\
+| Mecanismo | Beneficio | Elimina avisos del sistema |
+| :--- | :--- | :--- |
+| SHA-256 | Integridad respecto al hash publicado | No |
+| GitHub Artifact Attestations | Procedencia verificable del artefacto y su build | No |
+| SBOM | Inventario de dependencias | No |
+";
+        let doc = parse_markdown(src);
+        let table = doc
+            .blocks
+            .iter()
+            .find(|b| matches!(b, Block::Table { .. }))
+            .expect("expected parsed table block");
+
+        let ctx = egui::Context::default();
+        crate::ui::configure_fonts(&ctx);
+        let mut rendered_rect = Rect::NOTHING;
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(960.0, 720.0))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let mut events = RenderEvents::default();
+                    let col_w = 780.0;
+                    ui.set_width(col_w);
+                    let resp = ui.scope(|ui| {
+                        if let Block::Table {
+                            alignments,
+                            headers,
+                            rows,
+                        } = table
+                        {
+                            render_table(
+                                ui,
+                                0,
+                                alignments,
+                                headers,
+                                rows,
+                                1.0,
+                                col_w,
+                                "",
+                                false,
+                                &mut events,
+                            );
+                        }
+                    });
+                    rendered_rect = resp.response.rect;
+                });
+            },
+        );
+
+        // Table must span the reading column width instead of collapsing to ~180px
+        assert!(
+            rendered_rect.width() >= 760.0,
+            "expected full-width table, got width {}",
+            rendered_rect.width()
+        );
+        // 4 compact rows (1 header + 3 body rows) should not blow up vertically from ~40px wrapping
+        assert!(
+            rendered_rect.height() < 260.0,
+            "table height {} looks collapsed/over-wrapped",
+            rendered_rect.height()
+        );
+    }
 }

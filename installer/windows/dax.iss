@@ -2,7 +2,7 @@
 ; Styled to match the daX Graphite & Coral palette (#101113 / #191B1F / #34373D / #FF7849).
 
 #ifndef AppVersion
-  #define AppVersion "0.5.1"
+  #define AppVersion "0.5.2"
 #endif
 
 [Setup]
