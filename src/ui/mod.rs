@@ -1,20 +1,27 @@
-//! Native egui/eframe UI, custom dark tab bar, GPU terminal renderer, and Powerline pill painter.
+//! Native egui/eframe UI, custom dark tab bar, GPU terminal renderer,
+//! Powerline pill painter, and built-in read-only Markdown viewer.
 
 pub mod input;
+pub mod markdown_view;
 pub mod pills;
 pub mod settings;
 pub mod terminal_view;
 pub mod titlebar;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[cfg(not(target_os = "macos"))]
+use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 
 use eframe::egui::{
-    self, Color32, CornerRadius, Event, FontData, FontDefinitions, FontFamily, Id, LayerId, Margin,
-    Order, Stroke, StrokeKind, ViewportCommand,
+    self, Color32, CornerRadius, Event, FontData, FontDefinitions, FontFamily, Id, Key, LayerId,
+    Margin, Order, Stroke, StrokeKind, ViewportCommand,
 };
 
 use crate::config::{AppConfig, config_file_path};
+use crate::ipc::IpcListener;
+use crate::markdown::{is_markdown_path, resolve_safe_local_path};
 use crate::pty::PtySession;
 use crate::shell::{discover_profiles, resolve_default_profile};
 use crate::term::TerminalState;
@@ -23,11 +30,12 @@ use crate::ui::input::{
     ShortcutAction, copy_to_clipboard, detect_shortcut, format_paste_bytes, key_to_vt_bytes,
     read_from_clipboard,
 };
+use crate::ui::markdown_view::{MarkdownTabState, paint_drop_overlay, show_markdown_view};
 use crate::ui::pills::color32;
 use crate::ui::settings::{SettingsStatus, show_settings_modal};
 use crate::ui::terminal_view::{ViewportInteractionState, show_terminal_view};
 use crate::ui::titlebar::{
-    TITLEBAR_HEIGHT, TabHeader, handle_window_edge_resize, show_titlebar,
+    TITLEBAR_HEIGHT, TabHeader, TabIcon, handle_window_edge_resize, show_titlebar,
 };
 
 /// Default monospace terminal font size in logical points.
@@ -37,8 +45,7 @@ const MAX_FONT_SIZE: f32 = 32.0;
 const INITIAL_COLS: usize = 120;
 const INITIAL_ROWS: usize = 32;
 
-struct Tab {
-    id: u64,
+struct TerminalTab {
     profile: ShellProfile,
     pty: Option<PtySession>,
     term: TerminalState,
@@ -47,7 +54,7 @@ struct Tab {
     default_user: String,
 }
 
-impl Tab {
+impl TerminalTab {
     fn display_title(&self) -> String {
         if let Some(title) = self.term.title().map(str::trim).filter(|s| !s.is_empty()) {
             return title.to_owned();
@@ -74,7 +81,45 @@ impl Tab {
     }
 }
 
-/// Root eframe application state for daX terminal.
+enum TabContent {
+    Terminal(Box<TerminalTab>),
+    Markdown(Box<MarkdownTabState>),
+}
+
+struct Tab {
+    id: u64,
+    content: TabContent,
+}
+
+impl Tab {
+    fn display_title(&self) -> String {
+        match &self.content {
+            TabContent::Terminal(t) => t.display_title(),
+            TabContent::Markdown(m) => m.display_title(),
+        }
+    }
+
+    fn icon(&self) -> TabIcon {
+        match &self.content {
+            TabContent::Terminal(t) => TabIcon::Shell(t.profile.kind),
+            TabContent::Markdown(_) => TabIcon::Markdown,
+        }
+    }
+
+    fn is_markdown(&self) -> bool {
+        matches!(self.content, TabContent::Markdown(_))
+    }
+
+    fn kill_pty(&mut self) {
+        if let TabContent::Terminal(t) = &mut self.content {
+            if let Some(pty) = &mut t.pty {
+                pty.kill();
+            }
+        }
+    }
+}
+
+/// Root eframe application state for daX terminal and Markdown viewer.
 pub struct DaxApp {
     config: AppConfig,
     config_path: PathBuf,
@@ -89,11 +134,15 @@ pub struct DaxApp {
     settings_status: Option<SettingsStatus>,
     viewport_interaction: ViewportInteractionState,
     default_user: String,
+    ipc: Option<IpcListener>,
+    #[cfg(not(target_os = "macos"))]
+    file_picker_rx: Option<Receiver<Vec<PathBuf>>>,
 }
 
 impl DaxApp {
-    /// Initialize fonts, dark theme visuals, discovered shell profiles, and the first terminal tab.
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    /// Initialize fonts, dark theme visuals, discovered shell profiles, single-instance IPC,
+    /// and either the requested Markdown file tab(s) or the initial default terminal tab.
+    pub fn new(cc: &eframe::CreationContext<'_>, initial_files: Vec<PathBuf>) -> Self {
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         configure_fonts(&cc.egui_ctx);
         configure_visuals(&cc.egui_ctx);
@@ -105,6 +154,11 @@ impl DaxApp {
         let default_user = std::env::var("USERNAME")
             .or_else(|_| std::env::var("USER"))
             .unwrap_or_else(|_| "user".to_owned());
+
+        let ipc_ctx = cc.egui_ctx.clone();
+        let ipc = IpcListener::start(move || {
+            ipc_ctx.request_repaint();
+        });
 
         let mut app = Self {
             config,
@@ -120,9 +174,18 @@ impl DaxApp {
             settings_status: None,
             viewport_interaction: ViewportInteractionState::default(),
             default_user,
+            ipc,
+            #[cfg(not(target_os = "macos"))]
+            file_picker_rx: None,
         };
 
-        app.open_tab(&cc.egui_ctx, def_profile);
+        if initial_files.is_empty() {
+            app.open_terminal_tab(&cc.egui_ctx, def_profile, None);
+        } else {
+            for path in initial_files {
+                app.open_markdown_tab(&cc.egui_ctx, &path);
+            }
+        }
         app
     }
 
@@ -156,7 +219,12 @@ impl DaxApp {
         }
     }
 
-    fn open_tab(&mut self, ctx: &egui::Context, profile: ShellProfile) {
+    fn open_terminal_tab(
+        &mut self,
+        ctx: &egui::Context,
+        profile: ShellProfile,
+        cwd: Option<&Path>,
+    ) {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
 
@@ -165,7 +233,7 @@ impl DaxApp {
             &profile,
             INITIAL_COLS as u16,
             INITIAL_ROWS as u16,
-            None,
+            cwd,
             move || {
                 egui_ctx.request_repaint();
             },
@@ -177,15 +245,232 @@ impl DaxApp {
         let now = ctx.input(|i| i.time);
         self.tabs.push(Tab {
             id,
-            profile,
-            pty,
-            term: TerminalState::new(INITIAL_COLS, INITIAL_ROWS),
-            spawn_error,
-            last_input_time: now,
-            default_user: self.default_user.clone(),
+            content: TabContent::Terminal(Box::new(TerminalTab {
+                profile,
+                pty,
+                term: TerminalState::new(INITIAL_COLS, INITIAL_ROWS),
+                spawn_error,
+                last_input_time: now,
+                default_user: self.default_user.clone(),
+            })),
         });
         self.active_tab = self.tabs.len() - 1;
         self.viewport_interaction = ViewportInteractionState::default();
+    }
+
+    fn open_markdown_tab(&mut self, ctx: &egui::Context, path: &Path) {
+        let now = ctx.input(|i| i.time);
+        let canonical = resolve_safe_local_path(path).unwrap_or_else(|_| path.to_path_buf());
+
+        // Focus & reload existing tab if the exact same file is already open
+        if let Some(existing_idx) = self.tabs.iter().position(|tab| match &tab.content {
+            TabContent::Markdown(md) => md.path == canonical,
+            TabContent::Terminal(_) => false,
+        }) {
+            self.active_tab = existing_idx;
+            if let Some(Tab {
+                content: TabContent::Markdown(md),
+                ..
+            }) = self.tabs.get_mut(existing_idx)
+            {
+                md.reload_from_disk(now, false);
+            }
+            self.viewport_interaction = ViewportInteractionState::default();
+            return;
+        }
+
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let md_state = MarkdownTabState::open(path, now);
+        self.tabs.push(Tab {
+            id,
+            content: TabContent::Markdown(Box::new(md_state)),
+        });
+        self.active_tab = self.tabs.len() - 1;
+        self.viewport_interaction = ViewportInteractionState::default();
+    }
+
+    fn trigger_open_file_dialog(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(paths) = rfd::FileDialog::new()
+                .set_title("Open Markdown file")
+                .add_filter("Markdown", &["md", "markdown", "mdown", "mkd", "mkdn", "mdx"])
+                .add_filter("All files", &["*"])
+                .pick_files()
+            {
+                for path in paths {
+                    self.open_markdown_tab(ctx, &path);
+                }
+            }
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            if self.file_picker_rx.is_some() {
+                return;
+            }
+            let (tx, rx) = mpsc::channel();
+            self.file_picker_rx = Some(rx);
+            let egui_ctx = ctx.clone();
+            let _ = std::thread::Builder::new()
+                .name("dax-file-picker".to_owned())
+                .spawn(move || {
+                    let chosen = rfd::FileDialog::new()
+                        .set_title("Open Markdown file")
+                        .add_filter("Markdown", &["md", "markdown", "mdown", "mkd", "mkdn", "mdx"])
+                        .add_filter("All files", &["*"])
+                        .pick_files()
+                        .unwrap_or_default();
+                    let _ = tx.send(chosen);
+                    egui_ctx.request_repaint();
+                });
+        }
+    }
+
+    fn poll_ipc_and_picker(&mut self, ctx: &egui::Context) {
+        // 1. Drain files forwarded by secondary daX launches (single-instance double-click / CLI)
+        if let Some(ipc) = &self.ipc {
+            let incoming = ipc.try_recv_paths();
+            if !incoming.is_empty() {
+                for path in incoming {
+                    self.open_markdown_tab(ctx, &path);
+                }
+                ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
+        }
+
+        // 2. Drain background native file picker result (Windows/Linux)
+        #[cfg(not(target_os = "macos"))]
+        if let Some(rx) = &self.file_picker_rx {
+            match rx.try_recv() {
+                Ok(paths) => {
+                    self.file_picker_rx = None;
+                    for path in paths {
+                        self.open_markdown_tab(ctx, &path);
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.file_picker_rx = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    }
+
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        if dropped.is_empty() {
+            return;
+        }
+
+        let mut md_paths = Vec::new();
+        let mut other_paths = Vec::new();
+        for file in dropped {
+            if let Some(path) = file.path {
+                if is_markdown_path(&path) {
+                    md_paths.push(path);
+                } else {
+                    other_paths.push(path);
+                }
+            }
+        }
+
+        // Open any dropped Markdown files as new Markdown viewer tab(s) inside daX
+        if !md_paths.is_empty() {
+            for path in md_paths {
+                self.open_markdown_tab(ctx, &path);
+            }
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            return;
+        }
+
+        // For non-Markdown files/folders dropped onto an active terminal tab, paste quoted path(s)
+        if !other_paths.is_empty() {
+            let now = ctx.input(|i| i.time);
+            if let Some(Tab {
+                content: TabContent::Terminal(term_tab),
+                ..
+            }) = self.tabs.get_mut(self.active_tab)
+            {
+                let shell_kind = term_tab.profile.kind;
+                let joined = other_paths
+                    .iter()
+                    .map(|p| quote_dropped_path_for_shell(p, shell_kind))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let bracketed = term_tab.term.bracketed_paste_enabled();
+                let bytes = format_paste_bytes(&joined, bracketed);
+                term_tab.write_to_pty(&bytes, now);
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
+        }
+    }
+
+    fn show_drop_hover_overlay(&self, ctx: &egui::Context, corner_radius: u8) {
+        let hovered = ctx.input(|i| i.raw.hovered_files.clone());
+        if hovered.is_empty() {
+            return;
+        }
+
+        let paths: Vec<&Path> = hovered.iter().filter_map(|f| f.path.as_deref()).collect();
+        let md_count = paths.iter().filter(|p| is_markdown_path(p)).count();
+        let active_is_terminal = self
+            .tabs
+            .get(self.active_tab)
+            .is_some_and(|t| !t.is_markdown());
+
+        if md_count > 0 || paths.is_empty() {
+            let title = if md_count > 1 {
+                format!("Open {md_count} Markdown tabs in daX")
+            } else {
+                "Drop Markdown file to open in new tab".to_owned()
+            };
+            let subtitle = if md_count == 1 {
+                paths
+                    .iter()
+                    .find(|p| is_markdown_path(p))
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Read-only Markdown preview")
+                    .to_owned()
+            } else {
+                ".md · .markdown · read-only preview in daX".to_owned()
+            };
+            paint_drop_overlay(
+                ctx,
+                corner_radius,
+                &title,
+                &subtitle,
+                color32(theme::DAX_ACCENT_BLUE),
+            );
+        } else if active_is_terminal {
+            let subtitle = if paths.len() == 1 {
+                paths[0]
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Selected item")
+                    .to_owned()
+            } else {
+                format!("{} items", paths.len())
+            };
+            paint_drop_overlay(
+                ctx,
+                corner_radius,
+                "Drop to paste path into terminal",
+                &subtitle,
+                color32(theme::PILL_GIT_BG),
+            );
+        } else {
+            paint_drop_overlay(
+                ctx,
+                corner_radius,
+                "Drop a Markdown file (.md)",
+                "Non-Markdown files can be dropped onto a terminal tab",
+                color32(theme::BORDER_SUBTLE),
+            );
+        }
     }
 
     fn close_tab(&mut self, ctx: &egui::Context, idx: usize) {
@@ -193,9 +478,7 @@ impl DaxApp {
             return;
         }
         let mut removed = self.tabs.remove(idx);
-        if let Some(pty) = &mut removed.pty {
-            pty.kill();
-        }
+        removed.kill_pty();
         if self.tabs.is_empty() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
@@ -211,35 +494,55 @@ impl DaxApp {
     fn poll_ptys(&mut self, ctx: &egui::Context) {
         let mut exited_indices = Vec::new();
         for (idx, tab) in self.tabs.iter_mut().enumerate() {
-            if let Some(pty) = &mut tab.pty {
-                let bytes = pty.try_read_all();
-                if !bytes.is_empty() {
-                    tab.term.feed_bytes(&bytes);
-                    for resp in tab.term.take_pending_responses() {
-                        let _ = pty.write_bytes(&resp);
+            if let TabContent::Terminal(term_tab) = &mut tab.content {
+                if let Some(pty) = &mut term_tab.pty {
+                    let bytes = pty.try_read_all();
+                    if !bytes.is_empty() {
+                        term_tab.term.feed_bytes(&bytes);
+                        for resp in term_tab.term.take_pending_responses() {
+                            let _ = pty.write_bytes(&resp);
+                        }
                     }
-                }
-                if !pty.is_alive() {
-                    let tail = pty.try_read_all();
-                    if !tail.is_empty() {
-                        tab.term.feed_bytes(&tail);
+                    if !pty.is_alive() {
+                        let tail = pty.try_read_all();
+                        if !tail.is_empty() {
+                            term_tab.term.feed_bytes(&tail);
+                        }
+                        exited_indices.push(idx);
                     }
-                    exited_indices.push(idx);
                 }
             }
         }
 
-        // Close exited tabs from back to front so indices stay valid
+        // Close exited terminal tabs from back to front so indices stay valid
         for idx in exited_indices.into_iter().rev() {
             self.close_tab(ctx, idx);
         }
     }
 
+    fn poll_markdown_watchers(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        let mut has_markdown = false;
+        for tab in &mut self.tabs {
+            if let TabContent::Markdown(md) = &mut tab.content {
+                has_markdown = true;
+                md.poll_file_changes(now);
+            }
+        }
+        if has_markdown {
+            ctx.request_repaint_after(Duration::from_millis(800));
+        }
+    }
+
     fn copy_active_selection(&mut self) {
-        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-            if let Some(text) = tab.term.selected_text().filter(|s| !s.is_empty()) {
+        if let Some(Tab {
+            content: TabContent::Terminal(term_tab),
+            ..
+        }) = self.tabs.get_mut(self.active_tab)
+        {
+            if let Some(text) = term_tab.term.selected_text().filter(|s| !s.is_empty()) {
                 copy_to_clipboard(&text);
-                tab.term.clear_selection();
+                term_tab.term.clear_selection();
             }
         }
     }
@@ -248,10 +551,14 @@ impl DaxApp {
         let text = read_from_clipboard().or_else(|| fallback.map(ToOwned::to_owned));
         if let Some(text) = text {
             if !text.is_empty() {
-                if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                    let bracketed = tab.term.bracketed_paste_enabled();
+                if let Some(Tab {
+                    content: TabContent::Terminal(term_tab),
+                    ..
+                }) = self.tabs.get_mut(self.active_tab)
+                {
+                    let bracketed = term_tab.term.bracketed_paste_enabled();
                     let bytes = format_paste_bytes(&text, bracketed);
-                    tab.write_to_pty(&bytes, now);
+                    term_tab.write_to_pty(&bytes, now);
                 }
             }
         }
@@ -263,7 +570,7 @@ impl DaxApp {
             ShortcutAction::Paste => self.paste_into_active(None, now),
             ShortcutAction::NewTab => {
                 let profile = self.default_profile.clone();
-                self.open_tab(ctx, profile);
+                self.open_terminal_tab(ctx, profile, None);
             }
             ShortcutAction::CloseTab => {
                 let idx = self.active_tab;
@@ -293,6 +600,9 @@ impl DaxApp {
             ShortcutAction::OpenSettings => {
                 self.toggle_settings();
             }
+            ShortcutAction::OpenFile => {
+                self.trigger_open_file_dialog(ctx);
+            }
         }
     }
 
@@ -307,7 +617,7 @@ impl DaxApp {
                     ..
                 } = event
                 {
-                    if key == egui::Key::Escape
+                    if key == Key::Escape
                         || detect_shortcut(key, modifiers) == Some(ShortcutAction::OpenSettings)
                     {
                         self.settings_open = false;
@@ -322,6 +632,16 @@ impl DaxApp {
             return;
         }
 
+        let is_md = self
+            .tabs
+            .get(self.active_tab)
+            .is_some_and(Tab::is_markdown);
+
+        if is_md {
+            self.process_markdown_keyboard_events(ctx);
+            return;
+        }
+
         let (events, global_mods, now) =
             ctx.input(|i| (i.events.clone(), i.modifiers, i.time));
 
@@ -333,14 +653,22 @@ impl DaxApp {
                 Event::Copy => {
                     if cfg!(target_os = "macos") || global_mods.shift {
                         self.copy_active_selection();
-                    } else if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                        tab.write_to_pty(&[0x03], now);
+                    } else if let Some(Tab {
+                        content: TabContent::Terminal(term_tab),
+                        ..
+                    }) = self.tabs.get_mut(self.active_tab)
+                    {
+                        term_tab.write_to_pty(&[0x03], now);
                     }
                 }
                 Event::Cut => {
                     if !cfg!(target_os = "macos") && !global_mods.shift {
-                        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                            tab.write_to_pty(&[0x18], now);
+                        if let Some(Tab {
+                            content: TabContent::Terminal(term_tab),
+                            ..
+                        }) = self.tabs.get_mut(self.active_tab)
+                        {
+                            term_tab.write_to_pty(&[0x18], now);
                         }
                     }
                 }
@@ -356,8 +684,12 @@ impl DaxApp {
                         && !text.is_empty()
                         && !text.chars().all(char::is_control)
                     {
-                        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                            tab.write_to_pty(text.as_bytes(), now);
+                        if let Some(Tab {
+                            content: TabContent::Terminal(term_tab),
+                            ..
+                        }) = self.tabs.get_mut(self.active_tab)
+                        {
+                            term_tab.write_to_pty(text.as_bytes(), now);
                         }
                     }
                 }
@@ -370,12 +702,91 @@ impl DaxApp {
                     if let Some(action) = detect_shortcut(key, modifiers) {
                         self.execute_shortcut(ctx, action, now);
                     } else if let Some(bytes) = key_to_vt_bytes(key, modifiers) {
-                        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                            tab.write_to_pty(&bytes, now);
+                        if let Some(Tab {
+                            content: TabContent::Terminal(term_tab),
+                            ..
+                        }) = self.tabs.get_mut(self.active_tab)
+                        {
+                            term_tab.write_to_pty(&bytes, now);
                         }
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    fn process_markdown_keyboard_events(&mut self, ctx: &egui::Context) {
+        let typing_in_widget = ctx.wants_keyboard_input();
+        let (events, now) = ctx.input(|i| (i.events.clone(), i.time));
+
+        for event in events {
+            let Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                continue;
+            };
+
+            let primary_mod = if cfg!(target_os = "macos") {
+                modifiers.mac_cmd && !modifiers.ctrl && !modifiers.alt
+            } else {
+                (modifiers.ctrl || modifiers.command) && !modifiers.alt
+            };
+
+            // App-wide shortcuts (skip Copy/Paste so egui TextEdit/Label selection copy works natively!)
+            if let Some(action) = detect_shortcut(key, modifiers) {
+                if !matches!(action, ShortcutAction::Copy | ShortcutAction::Paste) {
+                    self.execute_shortcut(ctx, action, now);
+                    if self.tabs.is_empty() {
+                        return;
+                    }
+                    continue;
+                }
+            }
+
+            // Plain Ctrl+W closes Markdown tab cleanly on Windows/Linux (no shell readline conflict)
+            if primary_mod && !modifiers.shift && key == Key::W {
+                let idx = self.active_tab;
+                self.close_tab(ctx, idx);
+                return;
+            }
+
+            let Some(Tab {
+                content: TabContent::Markdown(md),
+                ..
+            }) = self.tabs.get_mut(self.active_tab)
+            else {
+                continue;
+            };
+
+            if primary_mod && key == Key::F {
+                md.open_search();
+                continue;
+            }
+            if (primary_mod && key == Key::R) || key == Key::F5 {
+                md.reload_from_disk(now, true);
+                continue;
+            }
+            if key == Key::Escape && md.search_open {
+                md.close_search();
+                continue;
+            }
+
+            // Reader navigation keys when not typing inside the search field
+            if !typing_in_widget && !modifiers.ctrl && !modifiers.mac_cmd && !modifiers.alt {
+                match key {
+                    Key::PageDown | Key::Space => md.queue_scroll_delta(380.0),
+                    Key::PageUp => md.queue_scroll_delta(-380.0),
+                    Key::ArrowDown | Key::J => md.queue_scroll_delta(64.0),
+                    Key::ArrowUp | Key::K => md.queue_scroll_delta(-64.0),
+                    Key::Home => md.scroll_home(),
+                    Key::End => md.scroll_end(),
+                    _ => {}
+                }
             }
         }
     }
@@ -384,9 +795,7 @@ impl DaxApp {
 impl Drop for DaxApp {
     fn drop(&mut self) {
         for tab in &mut self.tabs {
-            if let Some(pty) = &mut tab.pty {
-                pty.kill();
-            }
+            tab.kill_pty();
         }
     }
 }
@@ -397,11 +806,14 @@ impl eframe::App for DaxApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // 1. Drain live PTY output across all tabs
+        // 1. Drain IPC requests, file picker results, dropped files, PTY output, and MD watchers
+        self.poll_ipc_and_picker(ctx);
+        self.handle_dropped_files(ctx);
         self.poll_ptys(ctx);
         if self.tabs.is_empty() {
             return;
         }
+        self.poll_markdown_watchers(ctx);
 
         let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let corner_radius: u8 = if is_maximized { 0 } else { 12 };
@@ -409,7 +821,7 @@ impl eframe::App for DaxApp {
         // 2. Borderless window edge resizing
         let edge_resize_started = handle_window_edge_resize(ctx, is_maximized);
 
-        // 3. Process keyboard shortcuts and VT input
+        // 3. Process keyboard shortcuts and VT/reader input
         self.process_keyboard_events(ctx);
         if self.tabs.is_empty() {
             return;
@@ -423,7 +835,7 @@ impl eframe::App for DaxApp {
             .enumerate()
             .map(|(idx, tab)| TabHeader {
                 id: tab.id,
-                kind: tab.profile.kind,
+                icon: tab.icon(),
                 title: tab_titles[idx].as_str(),
                 active: idx == self.active_tab,
             })
@@ -450,6 +862,9 @@ impl eframe::App for DaxApp {
         if titlebar_actions.open_settings {
             self.toggle_settings();
         }
+        if titlebar_actions.open_markdown {
+            self.trigger_open_file_dialog(ctx);
+        }
         if let Some(idx) = titlebar_actions.activate_tab {
             if idx < self.tabs.len() {
                 self.active_tab = idx;
@@ -464,37 +879,52 @@ impl eframe::App for DaxApp {
         }
         if titlebar_actions.new_tab_default {
             let profile = self.default_profile.clone();
-            self.open_tab(ctx, profile);
+            self.open_terminal_tab(ctx, profile, None);
         } else if let Some(profile) = titlebar_actions.new_tab_profile {
-            self.open_tab(ctx, profile);
+            self.open_terminal_tab(ctx, profile, None);
         }
 
-        // 5. Terminal viewport panel
+        // 5. Active tab viewport (Terminal or Markdown viewer)
         let allow_pointer = !edge_resize_started && !self.profile_menu_open && !self.settings_open;
         let mut paste_requested = false;
+        let mut md_actions = markdown_view::MarkdownViewActions::default();
 
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT).inner_margin(Margin::ZERO))
             .show(ctx, |ui| {
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-                    let view_out = show_terminal_view(
-                        ctx,
-                        ui,
-                        &mut tab.term,
-                        tab.spawn_error.as_deref(),
-                        self.font_size,
-                        tab.last_input_time,
-                        &mut self.viewport_interaction,
-                        allow_pointer,
-                        corner_radius,
-                    );
+                    match &mut tab.content {
+                        TabContent::Terminal(term_tab) => {
+                            let view_out = show_terminal_view(
+                                ctx,
+                                ui,
+                                &mut term_tab.term,
+                                term_tab.spawn_error.as_deref(),
+                                self.font_size,
+                                term_tab.last_input_time,
+                                &mut self.viewport_interaction,
+                                allow_pointer,
+                                corner_radius,
+                            );
 
-                    if let Some((cols, rows)) = view_out.resized_to {
-                        if let Some(pty) = &mut tab.pty {
-                            let _ = pty.resize(cols as u16, rows as u16);
+                            if let Some((cols, rows)) = view_out.resized_to {
+                                if let Some(pty) = &mut term_tab.pty {
+                                    let _ = pty.resize(cols as u16, rows as u16);
+                                }
+                            }
+                            paste_requested = view_out.paste_requested;
+                        }
+                        TabContent::Markdown(md_state) => {
+                            md_actions = show_markdown_view(
+                                ctx,
+                                ui,
+                                tab.id,
+                                md_state,
+                                self.font_size,
+                                corner_radius,
+                            );
                         }
                     }
-                    paste_requested = view_out.paste_requested;
                 }
             });
 
@@ -502,8 +932,21 @@ impl eframe::App for DaxApp {
             let now = ctx.input(|i| i.time);
             self.paste_into_active(None, now);
         }
+        if md_actions.open_file_dialog {
+            self.trigger_open_file_dialog(ctx);
+        }
+        if let Some(path) = md_actions.open_markdown_new_tab {
+            self.open_markdown_tab(ctx, &path);
+        }
+        if let Some(dir) = md_actions.open_terminal_in_dir {
+            let profile = self.default_profile.clone();
+            self.open_terminal_tab(ctx, profile, Some(&dir));
+        }
 
-        // 6. Settings modal overlay (when open)
+        // 6. Drag-and-drop overlay when hovering files over window
+        self.show_drop_hover_overlay(ctx, corner_radius);
+
+        // 7. Settings modal overlay (when open)
         if self.settings_open {
             let settings_actions = show_settings_modal(
                 ctx,
@@ -519,14 +962,14 @@ impl eframe::App for DaxApp {
             }
             if settings_actions.open_new_tab {
                 let profile = self.default_profile.clone();
-                self.open_tab(ctx, profile);
+                self.open_terminal_tab(ctx, profile, None);
             }
             if settings_actions.close {
                 self.settings_open = false;
             }
         }
 
-        // 7. Subtle 1px outer border on unmaximized borderless window
+        // 8. Subtle 1px outer border on unmaximized borderless window
         if !is_maximized {
             let fg_painter =
                 ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("dax_window_border")));
@@ -540,7 +983,7 @@ impl eframe::App for DaxApp {
     }
 }
 
-/// Load crisp OS system monospace and UI fonts with graceful fallback to egui's built-in fonts.
+/// Load crisp OS system monospace, proportional, bold, and italic fonts with graceful fallback.
 fn configure_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 
@@ -601,6 +1044,76 @@ fn configure_fonts(ctx: &egui::Context) {
         }
     }
 
+    let prop_fallbacks = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+
+    // Bold proportional family for Markdown headings & **strong** spans
+    #[cfg(windows)]
+    let bold_candidates: &[&str] = &[
+        r"C:\Windows\Fonts\segoeuib.ttf",
+        r"C:\Windows\Fonts\arialbd.ttf",
+    ];
+    #[cfg(target_os = "macos")]
+    let bold_candidates: &[&str] = &[
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/System/Library/Fonts/SFNS.ttf",
+    ];
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let bold_candidates: &[&str] = &[
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ];
+
+    let mut bold_chain = prop_fallbacks.clone();
+    for path in bold_candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts.font_data.insert(
+                "dax_ui_bold".to_owned(),
+                Arc::new(FontData::from_owned(bytes)),
+            );
+            bold_chain.insert(0, "dax_ui_bold".to_owned());
+            break;
+        }
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name("dax_bold".into()), bold_chain);
+
+    // Italic proportional family for Markdown *emphasis* spans
+    #[cfg(windows)]
+    let italic_candidates: &[&str] = &[
+        r"C:\Windows\Fonts\segoeuii.ttf",
+        r"C:\Windows\Fonts\ariali.ttf",
+    ];
+    #[cfg(target_os = "macos")]
+    let italic_candidates: &[&str] = &[
+        "/System/Library/Fonts/Supplemental/Arial Italic.ttf",
+        "/System/Library/Fonts/SFNS.ttf",
+    ];
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let italic_candidates: &[&str] = &[
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+    ];
+
+    let mut italic_chain = prop_fallbacks;
+    for path in italic_candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts.font_data.insert(
+                "dax_ui_italic".to_owned(),
+                Arc::new(FontData::from_owned(bytes)),
+            );
+            italic_chain.insert(0, "dax_ui_italic".to_owned());
+            break;
+        }
+    }
+    fonts
+        .families
+        .insert(FontFamily::Name("dax_italic".into()), italic_chain);
+
     ctx.set_fonts(fonts);
 }
 
@@ -611,4 +1124,51 @@ fn configure_visuals(ctx: &egui::Context) {
     visuals.extreme_bg_color = color32(theme::BG_TITLEBAR);
     visuals.override_text_color = Some(color32(theme::FG_DEFAULT));
     ctx.set_visuals(visuals);
+}
+
+/// Safely quote a local path dropped onto a terminal tab according to the active shell.
+fn quote_dropped_path_for_shell(path: &Path, kind: ShellKind) -> String {
+    let raw = path.to_string_lossy();
+    let needs_quotes = raw.is_empty()
+        || raw
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '$' | '`' | '&' | '|' | ';' | '(' | ')' | '<' | '>'));
+    if !needs_quotes {
+        return raw.into_owned();
+    }
+    match kind {
+        ShellKind::PowerShell => format!("'{}'", raw.replace('\'', "''")),
+        ShellKind::Cmd => format!("\"{}\"", raw.replace('"', "\"\"")),
+        ShellKind::GitBash | ShellKind::Bash | ShellKind::Zsh | ShellKind::Fish => {
+            format!("'{}'", raw.replace('\'', "'\\''"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quote_dropped_path_handles_spaces_and_quotes_per_shell() {
+        let simple = Path::new(r"C:\dev\file.txt");
+        assert_eq!(
+            quote_dropped_path_for_shell(simple, ShellKind::PowerShell),
+            r"C:\dev\file.txt"
+        );
+
+        let spaced = Path::new(r"C:\My Docs\o'brien.txt");
+        assert_eq!(
+            quote_dropped_path_for_shell(spaced, ShellKind::PowerShell),
+            r"'C:\My Docs\o''brien.txt'"
+        );
+        assert_eq!(
+            quote_dropped_path_for_shell(spaced, ShellKind::Cmd),
+            r#""C:\My Docs\o'brien.txt""#
+        );
+        assert_eq!(
+            quote_dropped_path_for_shell(spaced, ShellKind::Bash),
+            r"'C:\My Docs\o'\''brien.txt'"
+        );
+    }
 }

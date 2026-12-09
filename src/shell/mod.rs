@@ -619,7 +619,7 @@ fn find_in_path(exe_name: &str, predicate: impl Fn(&Path) -> bool) -> Option<Pat
     None
 }
 
-fn is_safe_local_disk_path(path: &Path) -> bool {
+pub(crate) fn is_safe_local_disk_path(path: &Path) -> bool {
     let raw = path.to_string_lossy();
     if raw.starts_with(r"\\") || raw.starts_with("//") {
         return false;

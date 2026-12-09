@@ -3,13 +3,17 @@
 **daX** (*dash + X*) is a lightweight, blazing-fast, 100% safe native Rust terminal emulator for **Windows** and **macOS (Apple Silicon)** with:
 - Built-in Powerline pill prompt (**CWD** + optional **Git branch** / exit status chevron) rendered natively on the GPU — **no OhMyPosh, OhMyZsh, or Nerd Fonts required**.
 - Dark borderless rounded window with integrated tab bar (`+`, shell profile selector `v`, Settings gear, window controls).
+- Built-in **read-only Markdown Viewer** (Warp-inspired dark editorial preview):
+  - Renders GitHub-Flavored Markdown (headings, tables, task lists, blockquotes, fenced code blocks with pure-Rust One Dark syntax highlighting & Copy button, local images, internal `#anchor` & relative `.md` links).
+  - Collapsible **Outline (TOC)** sidebar, inline **Find** (`Ctrl+F` / `Cmd+F`), live **auto-reload** on file changes, read-only **Raw** toggle, and one-click **Open terminal here** (`>_ Term`).
+  - Open files via **double-click** (OS `.md`/`.markdown` viewer association), **CLI** (`dax README.md`), **Drag & Drop**, or **native file picker** (`Ctrl+O` / `Cmd+O`), automatically opening as a new tab in your existing daX window.
 - Built-in **Settings** window (`Cmd+,` on macOS, `Ctrl+,` on Windows) to choose and persist your default shell in `settings.toml`.
 - Out-of-the-box shells:
   - **macOS:** **Zsh**, **Bash**, and **Fish** via native POSIX PTY (configurable default).
   - **Windows:** **Git Bash**, **PowerShell**, and **CMD** via Windows ConPTY (configurable default).
 - Native shortcuts:
-  - **macOS:** `Cmd+C` / `Cmd+V`, `Cmd+T` / `Cmd+W`, `Cmd+,` (Settings), `Cmd+Shift+[` / `Cmd+Shift+]`, `Cmd+` / `Cmd-` / `Cmd+0` (`Ctrl+C` always sends `SIGINT`).
-  - **Windows:** `Ctrl+Shift+C` / `Ctrl+Shift+V`, `Ctrl+Shift+T` / `Ctrl+Shift+W`, `Ctrl+,` (Settings), `Ctrl+Tab`, `Ctrl+` / `Ctrl-` / `Ctrl+0`.
+  - **macOS:** `Cmd+C` / `Cmd+V`, `Cmd+T` / `Cmd+W`, `Cmd+O` (Open Markdown), `Cmd+F` (Find in Markdown), `Cmd+,` (Settings), `Cmd+Shift+[` / `Cmd+Shift+]`, `Cmd+` / `Cmd-` / `Cmd+0` (`Ctrl+C` always sends `SIGINT`).
+  - **Windows:** `Ctrl+Shift+C` / `Ctrl+Shift+V`, `Ctrl+Shift+T` / `Ctrl+Shift+W`, `Ctrl+O` (Open Markdown), `Ctrl+F` (Find in Markdown), `Ctrl+,` (Settings), `Ctrl+Tab`, `Ctrl+` / `Ctrl-` / `Ctrl+0`.
 
 ## Security Design
 - **100% safe Rust** (`unsafe`-free application code), zero network access, zero telemetry, no admin privileges required.

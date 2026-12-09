@@ -18,10 +18,17 @@ const SETTINGS_BTN_W: f32 = 36.0;
 const RESIZE_EDGE_PX: f32 = 5.0;
 const RESIZE_CORNER_PX: f32 = 9.0;
 
+/// Icon badge rendered on the left of each tab header.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabIcon {
+    Shell(ShellKind),
+    Markdown,
+}
+
 /// Lightweight descriptor passed to the titlebar for each open tab.
 pub struct TabHeader<'a> {
     pub id: u64,
-    pub kind: ShellKind,
+    pub icon: TabIcon,
     pub title: &'a str,
     pub active: bool,
 }
@@ -33,6 +40,7 @@ pub struct TitlebarActions {
     pub close_tab: Option<usize>,
     pub new_tab_default: bool,
     pub new_tab_profile: Option<ShellProfile>,
+    pub open_markdown: bool,
     pub open_settings: bool,
 }
 
@@ -102,6 +110,28 @@ pub fn handle_window_edge_resize(ctx: &egui::Context, is_maximized: bool) -> boo
     }
 
     false
+}
+
+/// Paint a crisp 14x14 vector Markdown document badge (`M↓`) centered at `center`.
+pub fn paint_markdown_icon(painter: &Painter, center: Pos2) {
+    let rect = Rect::from_center_size(center, vec2(14.0, 12.0));
+    painter.rect_filled(rect, CornerRadius::same(2), Color32::from_rgb(0x4F, 0x46, 0xE5));
+    let s = Stroke::new(1.25_f32, Color32::WHITE);
+    // Crisp `M` on the left half
+    let ml = center.x - 4.4;
+    let mr = center.x + 0.2;
+    let top = center.y - 2.6;
+    let bot = center.y + 2.6;
+    let mid_x = (ml + mr) * 0.5;
+    painter.line_segment([pos2(ml, bot), pos2(ml, top)], s);
+    painter.line_segment([pos2(ml, top), pos2(mid_x, center.y + 0.4)], s);
+    painter.line_segment([pos2(mid_x, center.y + 0.4), pos2(mr, top)], s);
+    painter.line_segment([pos2(mr, top), pos2(mr, bot)], s);
+    // Crisp down-arrow on the right half
+    let ax = center.x + 3.4;
+    painter.line_segment([pos2(ax, top), pos2(ax, bot)], s);
+    painter.line_segment([pos2(ax - 1.7, center.y + 0.8), pos2(ax, bot)], s);
+    painter.line_segment([pos2(ax + 1.7, center.y + 0.8), pos2(ax, bot)], s);
 }
 
 /// Paint a crisp 14x14 vector shell icon centered at `center`.
@@ -427,8 +457,12 @@ pub fn show_titlebar(
             }
         }
 
-        // Shell badge icon
-        paint_shell_icon(&painter, pos2(tab_rect.left() + 16.0, tab_rect.center().y), tab.kind);
+        // Tab badge icon (shell or Markdown document)
+        let icon_center = pos2(tab_rect.left() + 16.0, tab_rect.center().y);
+        match tab.icon {
+            TabIcon::Shell(kind) => paint_shell_icon(&painter, icon_center, kind),
+            TabIcon::Markdown => paint_markdown_icon(&painter, icon_center),
+        }
 
         // Tab title (clipped inside the space between icon and close button)
         let text_rect = Rect::from_min_max(
@@ -760,7 +794,7 @@ pub fn show_titlebar(
                         }
                     }
 
-                    // Divider before Settings item
+                    // Divider before Markdown & Settings items
                     let (div_rect, _) = ui.allocate_exact_size(vec2(menu_width, 9.0), Sense::hover());
                     ui.painter().line_segment(
                         [
@@ -769,6 +803,44 @@ pub fn show_titlebar(
                         ],
                         Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
                     );
+
+                    // Open Markdown file row
+                    let (md_rect, md_resp) = ui.allocate_exact_size(
+                        vec2(menu_width, 30.0),
+                        Sense::click(),
+                    );
+                    let mp = ui.painter_at(md_rect);
+                    if md_resp.hovered() {
+                        mp.rect_filled(
+                            md_rect,
+                            CornerRadius::same(4),
+                            color32(theme::BG_TAB_HOVER),
+                        );
+                    }
+                    paint_markdown_icon(&mp, pos2(md_rect.left() + 14.0, md_rect.center().y));
+                    mp.text(
+                        pos2(md_rect.left() + 30.0, md_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        "Open Markdown…",
+                        FontId::proportional(13.0),
+                        color32(theme::FG_DEFAULT),
+                    );
+                    let open_hint = if cfg!(target_os = "macos") {
+                        "Cmd+O"
+                    } else {
+                        "Ctrl+O"
+                    };
+                    mp.text(
+                        pos2(md_rect.right() - 8.0, md_rect.center().y),
+                        Align2::RIGHT_CENTER,
+                        open_hint,
+                        FontId::proportional(11.0),
+                        color32(theme::FG_MUTED),
+                    );
+                    if md_resp.clicked() {
+                        actions.open_markdown = true;
+                        *profile_menu_open = false;
+                    }
 
                     // Settings row
                     let (set_rect, set_resp) = ui.allocate_exact_size(

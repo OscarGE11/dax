@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui;
@@ -16,10 +17,29 @@ fn load_app_icon() -> Option<Arc<egui::IconData>> {
 }
 
 fn main() -> eframe::Result<()> {
+    let launch = dax::ipc::parse_launch_args(std::env::args_os());
+
+    // Resolve CLI file paths to absolute paths before single-instance forwarding
+    let resolved_files: Vec<PathBuf> = launch
+        .files
+        .into_iter()
+        .map(|p| dax::markdown::resolve_safe_local_path(&p).unwrap_or(p))
+        .collect();
+
+    // If launching with Markdown file(s) and another daX window is already alive,
+    // forward them as new tab(s) in the existing window and exit cleanly.
+    if !resolved_files.is_empty()
+        && !launch.new_window
+        && dax::ipc::try_forward_to_running_instance(&resolved_files)
+    {
+        return Ok(());
+    }
+
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("daX")
         .with_decorations(false)
         .with_transparent(true)
+        .with_drag_and_drop(true)
         .with_inner_size([1120.0, 680.0])
         .with_min_inner_size([520.0, 320.0]);
 
@@ -35,6 +55,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "daX",
         options,
-        Box::new(|cc| Ok(Box::new(dax::ui::DaxApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(dax::ui::DaxApp::new(cc, resolved_files)))),
     )
 }

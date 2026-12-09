@@ -15,6 +15,7 @@ pub enum ShortcutAction {
     ZoomOut,
     ZoomReset,
     OpenSettings,
+    OpenFile,
 }
 
 /// Detect daX application-level shortcuts before forwarding keys to the PTY.
@@ -49,6 +50,7 @@ pub fn detect_shortcut_for_platform(
                 Key::Minus => Some(ShortcutAction::ZoomOut),
                 Key::Num0 => Some(ShortcutAction::ZoomReset),
                 Key::Comma => Some(ShortcutAction::OpenSettings),
+                Key::O => Some(ShortcutAction::OpenFile),
                 _ => None,
             };
         }
@@ -75,6 +77,7 @@ pub fn detect_shortcut_for_platform(
             Key::V => Some(ShortcutAction::Paste),
             Key::T => Some(ShortcutAction::NewTab),
             Key::W => Some(ShortcutAction::CloseTab),
+            Key::O => Some(ShortcutAction::OpenFile),
             Key::Tab => Some(ShortcutAction::PrevTab),
             Key::Plus | Key::Equals => Some(ShortcutAction::ZoomIn),
             Key::Minus => Some(ShortcutAction::ZoomOut),
@@ -87,6 +90,7 @@ pub fn detect_shortcut_for_platform(
             Key::Minus => Some(ShortcutAction::ZoomOut),
             Key::Num0 => Some(ShortcutAction::ZoomReset),
             Key::Comma => Some(ShortcutAction::OpenSettings),
+            Key::O => Some(ShortcutAction::OpenFile),
             _ => None,
         }
     }
@@ -462,6 +466,18 @@ mod tests {
         assert_eq!(
             detect_shortcut_for_platform(Key::Comma, cmd, true),
             Some(ShortcutAction::OpenSettings)
+        );
+        assert_eq!(
+            detect_shortcut_for_platform(Key::O, cmd, true),
+            Some(ShortcutAction::OpenFile)
+        );
+        assert_eq!(
+            detect_shortcut_for_platform(Key::O, mods(true, false, false), false),
+            Some(ShortcutAction::OpenFile)
+        );
+        assert_eq!(
+            detect_shortcut_for_platform(Key::O, mods(true, true, false), false),
+            Some(ShortcutAction::OpenFile)
         );
         assert_eq!(key_to_vt_bytes(Key::C, cmd), None);
         let mac_ctrl = Modifiers {

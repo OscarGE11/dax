@@ -1,0 +1,391 @@
+//! Safe, zero-network single-instance local IPC using the private per-user daX directory.
+//!
+//! When a user double-clicks another `.md` file in Explorer/Finder or runs `dax other.md`
+//! while a daX window is already running, the secondary process drops an atomic `.req` file
+//! into `<dax_config_dir>/ipc/` and waits briefly for the primary instance to consume it
+//! and open the file as a new tab in the existing window.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::shell::{dax_config_dir, ensure_private_dir};
+
+const ALIVE_FILE: &str = "instance.alive";
+const ALIVE_STALE_MS: u128 = 3_500;
+const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(900);
+const POLL_INTERVAL: Duration = Duration::from_millis(75);
+const FORWARD_ACK_TIMEOUT: Duration = Duration::from_millis(650);
+const MAX_REQ_BYTES: u64 = 64 * 1024;
+
+/// Parsed command-line launch arguments for daX.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LaunchArgs {
+    pub files: Vec<PathBuf>,
+    pub new_window: bool,
+}
+
+/// Parse CLI arguments passed to `dax` (supports `dax README.md`, `dax view README.md`,
+/// `dax --new-window a.md b.md`).
+pub fn parse_launch_args<I, S>(args: I) -> LaunchArgs
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    let raw: Vec<PathBuf> = args
+        .into_iter()
+        .skip(1) // skip executable path
+        .map(|s| PathBuf::from(s.as_ref()))
+        .collect();
+
+    let mut out = LaunchArgs::default();
+    let mut i = 0;
+    let mut after_double_dash = false;
+
+    while i < raw.len() {
+        let arg = &raw[i];
+        let text = arg.to_string_lossy();
+
+        if !after_double_dash && text == "--" {
+            after_double_dash = true;
+            i += 1;
+            continue;
+        }
+
+        if !after_double_dash {
+            if text == "--new-window" || text == "-n" {
+                out.new_window = true;
+                i += 1;
+                continue;
+            }
+            if (text == "view" || text == "open" || text == "--open")
+                && out.files.is_empty()
+                && i + 1 < raw.len()
+                && !arg.exists()
+            {
+                i += 1;
+                continue;
+            }
+            if text.starts_with('-') && !arg.exists() {
+                i += 1;
+                continue;
+            }
+        }
+
+        if !text.trim().is_empty() {
+            out.files.push(arg.clone());
+        }
+        i += 1;
+    }
+
+    out
+}
+
+/// Active single-instance IPC listener owned by a running `DaxApp`.
+pub struct IpcListener {
+    rx: Receiver<Vec<PathBuf>>,
+    stop: Arc<AtomicBool>,
+    handle: Option<JoinHandle<()>>,
+    ipc_dir: PathBuf,
+    pid: u32,
+}
+
+impl IpcListener {
+    /// Start listening for forwarded open-file requests in `<dax_config_dir>/ipc`.
+    pub fn start(on_message: impl Fn() + Send + 'static) -> Option<Self> {
+        let ipc_dir = dax_config_dir().join("ipc");
+        Self::start_in_dir(ipc_dir, on_message)
+    }
+
+    /// Start listening in an explicit IPC directory (used for testing).
+    pub fn start_in_dir(ipc_dir: PathBuf, on_message: impl Fn() + Send + 'static) -> Option<Self> {
+        ensure_private_dir(&ipc_dir).ok()?;
+        let pid = std::process::id();
+        let _ = write_heartbeat(&ipc_dir, pid);
+
+        let (tx, rx) = mpsc::channel::<Vec<PathBuf>>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let dir_bg = ipc_dir.clone();
+
+        let handle = thread::Builder::new()
+            .name("dax-ipc".to_owned())
+            .spawn(move || {
+                let mut last_beat = Instant::now();
+                while !stop_bg.load(Ordering::Relaxed) {
+                    if last_beat.elapsed() >= HEARTBEAT_INTERVAL {
+                        let _ = write_heartbeat(&dir_bg, pid);
+                        last_beat = Instant::now();
+                    }
+
+                    let batch = drain_requests(&dir_bg);
+                    if !batch.is_empty() {
+                        if tx.send(batch).is_err() {
+                            break;
+                        }
+                        on_message();
+                    }
+
+                    thread::sleep(POLL_INTERVAL);
+                }
+            })
+            .ok()?;
+
+        Some(Self {
+            rx,
+            stop,
+            handle: Some(handle),
+            ipc_dir,
+            pid,
+        })
+    }
+
+    /// Non-blocking drain of all newly forwarded file paths.
+    pub fn try_recv_paths(&self) -> Vec<PathBuf> {
+        let mut all = Vec::new();
+        while let Ok(mut batch) = self.rx.try_recv() {
+            all.append(&mut batch);
+        }
+        all
+    }
+}
+
+impl Drop for IpcListener {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+        // Only remove the alive marker if it still belongs to our PID
+        let alive_path = self.ipc_dir.join(ALIVE_FILE);
+        if let Some((owner_pid, _)) = read_heartbeat(&alive_path) {
+            if owner_pid == self.pid {
+                let _ = fs::remove_file(&alive_path);
+            }
+        }
+    }
+}
+
+/// Attempt to forward `paths` to an already-running daX instance.
+///
+/// Returns `true` if a live instance acknowledged and consumed the request (caller can exit),
+/// or `false` if no active instance responded (caller should launch a new window).
+pub fn try_forward_to_running_instance(paths: &[PathBuf]) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    let ipc_dir = dax_config_dir().join("ipc");
+    try_forward_in_dir(&ipc_dir, paths)
+}
+
+/// Forward paths using an explicit IPC directory (testable without touching user profile).
+pub fn try_forward_in_dir(ipc_dir: &Path, paths: &[PathBuf]) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    let alive_path = ipc_dir.join(ALIVE_FILE);
+    let Some((owner_pid, ts_ms)) = read_heartbeat(&alive_path) else {
+        return false;
+    };
+    let now_ms = epoch_millis();
+    if owner_pid == std::process::id() || now_ms.saturating_sub(ts_ms) > ALIVE_STALE_MS {
+        return false;
+    }
+
+    if ensure_private_dir(ipc_dir).is_err() {
+        return false;
+    }
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let stem = format!("open-{}-{nanos}", std::process::id());
+    let tmp_path = ipc_dir.join(format!(".{stem}.tmp"));
+    let req_path = ipc_dir.join(format!("{stem}.req"));
+
+    let mut payload = String::new();
+    for p in paths {
+        let s = p.to_string_lossy();
+        if !s.contains('\n') && !s.contains('\r') {
+            payload.push_str(&s);
+            payload.push('\n');
+        }
+    }
+    if payload.is_empty() {
+        return false;
+    }
+
+    if fs::write(&tmp_path, payload.as_bytes()).is_err() {
+        let _ = fs::remove_file(&tmp_path);
+        return false;
+    }
+    if fs::rename(&tmp_path, &req_path).is_err() {
+        let _ = fs::remove_file(&tmp_path);
+        return false;
+    }
+
+    let deadline = Instant::now() + FORWARD_ACK_TIMEOUT;
+    while Instant::now() < deadline {
+        if !req_path.exists() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    // Primary did not consume in time — clean up our request and launch normally
+    let _ = fs::remove_file(&req_path);
+    false
+}
+
+fn epoch_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+fn write_heartbeat(ipc_dir: &Path, pid: u32) -> Result<(), String> {
+    let tmp = ipc_dir.join(format!(".instance.{pid}.tmp"));
+    let target = ipc_dir.join(ALIVE_FILE);
+    let content = format!("pid={pid}\nts={}\n", epoch_millis());
+    fs::write(&tmp, content.as_bytes()).map_err(|e| e.to_string())?;
+    if fs::rename(&tmp, &target).is_err() {
+        // Windows rename fails if target exists in some cases; remove & retry or write directly
+        let _ = fs::remove_file(&target);
+        if fs::rename(&tmp, &target).is_err() {
+            let _ = fs::remove_file(&tmp);
+            fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn read_heartbeat(path: &Path) -> Option<(u32, u128)> {
+    let content = fs::read_to_string(path).ok()?;
+    let mut pid: Option<u32> = None;
+    let mut ts: Option<u128> = None;
+    for line in content.lines() {
+        if let Some(v) = line.strip_prefix("pid=") {
+            pid = v.trim().parse().ok();
+        } else if let Some(v) = line.strip_prefix("ts=") {
+            ts = v.trim().parse().ok();
+        }
+    }
+    Some((pid?, ts?))
+}
+
+fn drain_requests(ipc_dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(ipc_dir) else {
+        return Vec::new();
+    };
+    let mut req_files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("open-") && n.ends_with(".req"))
+        })
+        .collect();
+    req_files.sort();
+
+    let mut out = Vec::new();
+    for req_path in req_files {
+        let ok_size = fs::metadata(&req_path)
+            .map(|m| m.is_file() && m.len() <= MAX_REQ_BYTES)
+            .unwrap_or(false);
+        if ok_size {
+            if let Ok(content) = fs::read_to_string(&req_path) {
+                for line in content.lines() {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        out.push(PathBuf::from(trimmed));
+                    }
+                }
+            }
+        }
+        // Removing `.req` acts as the acknowledgment to the secondary process
+        let _ = fs::remove_file(&req_path);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_ipc_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!("dax_ipc_test_{label}_{}_{nanos}", std::process::id()))
+    }
+
+    #[test]
+    fn listener_receives_forwarded_paths_and_acknowledges() {
+        let dir = unique_ipc_dir("roundtrip");
+        let woke = Arc::new(AtomicBool::new(false));
+        let woke_bg = Arc::clone(&woke);
+        let listener = IpcListener::start_in_dir(dir.clone(), move || {
+            woke_bg.store(true, Ordering::SeqCst);
+        })
+        .expect("listener should start");
+
+        // Simulate another PID owning the heartbeat so `try_forward_in_dir` does not treat it as self
+        write_heartbeat(&dir, std::process::id().wrapping_add(1)).unwrap();
+
+        let target = PathBuf::from(r"C:\docs\README.md");
+        assert!(try_forward_in_dir(&dir, std::slice::from_ref(&target)));
+
+        let received = listener.try_recv_paths();
+        assert_eq!(received, vec![target]);
+        assert!(woke.load(Ordering::SeqCst));
+
+        drop(listener);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_heartbeat_returns_false_without_hanging() {
+        let dir = unique_ipc_dir("stale");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(ALIVE_FILE), "pid=999999\nts=1\n").unwrap();
+
+        let target = PathBuf::from(r"C:\docs\notes.md");
+        assert!(!try_forward_in_dir(&dir, &[target]));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parse_launch_args_handles_direct_files_subcommand_and_flags() {
+        assert_eq!(parse_launch_args(["dax"]), LaunchArgs::default());
+        assert_eq!(
+            parse_launch_args(["dax", "README.md"]),
+            LaunchArgs {
+                files: vec![PathBuf::from("README.md")],
+                new_window: false,
+            }
+        );
+        assert_eq!(
+            parse_launch_args(["dax", "view", "a.md", "b.md"]),
+            LaunchArgs {
+                files: vec![PathBuf::from("a.md"), PathBuf::from("b.md")],
+                new_window: false,
+            }
+        );
+        assert_eq!(
+            parse_launch_args(["dax", "--new-window", "doc.md"]),
+            LaunchArgs {
+                files: vec![PathBuf::from("doc.md")],
+                new_window: true,
+            }
+        );
+    }
+}

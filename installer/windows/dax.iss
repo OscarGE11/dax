@@ -1,7 +1,7 @@
 ; Inno Setup 6 per-user installer for daX (no admin privileges required).
 
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.4.0"
 #endif
 
 [Setup]
@@ -14,6 +14,7 @@ DefaultDirName={autopf}\daX
 DefaultGroupName=daX
 UninstallDisplayIcon={app}\dax.exe
 PrivilegesRequired=lowest
+ChangesAssociations=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 Compression=lzma2
@@ -29,6 +30,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "mdassoc"; Description: "Register daX as a Markdown viewer (.md, .markdown)"; GroupDescription: "File associations:"
 
 [Files]
 Source: "..\..\target\release\dax.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -36,6 +38,20 @@ Source: "..\..\target\release\dax.exe"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\daX"; Filename: "{app}\dax.exe"
 Name: "{autodesktop}\daX"; Filename: "{app}\dax.exe"; Tasks: desktopicon
+
+[Registry]
+; Per-user Markdown viewer registration (HKCU, no admin privileges required)
+Root: HKCU; Subkey: "Software\Classes\daX.Markdown"; ValueType: string; ValueName: ""; ValueData: "Markdown Document (daX)"; Flags: uninsdeletekey; Tasks: mdassoc
+Root: HKCU; Subkey: "Software\Classes\daX.Markdown\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\dax.exe,0"; Tasks: mdassoc
+Root: HKCU; Subkey: "Software\Classes\daX.Markdown\shell\open"; ValueType: string; ValueName: ""; ValueData: "View in daX"; Tasks: mdassoc
+Root: HKCU; Subkey: "Software\Classes\daX.Markdown\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\dax.exe"" ""%1"""; Tasks: mdassoc
+Root: HKCU; Subkey: "Software\Classes\.md\OpenWithProgids"; ValueType: string; ValueName: "daX.Markdown"; ValueData: ""; Flags: uninsdeletevalue; Tasks: mdassoc
+Root: HKCU; Subkey: "Software\Classes\.markdown\OpenWithProgids"; ValueType: string; ValueName: "daX.Markdown"; ValueData: ""; Flags: uninsdeletevalue; Tasks: mdassoc
+Root: HKCU; Subkey: "Software\daX\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "daX"; Flags: uninsdeletekey; Tasks: mdassoc
+Root: HKCU; Subkey: "Software\daX\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Fast native Rust terminal emulator and read-only Markdown viewer"; Tasks: mdassoc
+Root: HKCU; Subkey: "Software\daX\Capabilities\FileAssociations"; ValueType: string; ValueName: ".md"; ValueData: "daX.Markdown"; Tasks: mdassoc
+Root: HKCU; Subkey: "Software\daX\Capabilities\FileAssociations"; ValueType: string; ValueName: ".markdown"; ValueData: "daX.Markdown"; Tasks: mdassoc
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "daX"; ValueData: "Software\daX\Capabilities"; Flags: uninsdeletevalue; Tasks: mdassoc
 
 [Run]
 Filename: "{app}\dax.exe"; Description: "{cm:LaunchProgram,daX}"; Flags: nowait postinstall skipifsilent
