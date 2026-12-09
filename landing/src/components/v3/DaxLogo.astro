@@ -1,0 +1,46 @@
+---
+/** Theme-aware vector version of the official daX icon, matching assets/app_icon.png. */
+interface Props { size?: number; class?: string }
+const { size = 32, class: className = '' } = Astro.props;
+---
+
+<svg
+  viewBox="0 0 120 120"
+  width={size}
+  height={size}
+  class:list={['dax-logo-svg', className]}
+  aria-hidden="true"
+>
+  <!-- Offset coral shadow layer -->
+  <rect x="12" y="18" width="99" height="87" rx="26" fill="var(--logo-shadow, #ff7849)" />
+  <!-- Main graphite squircle -->
+  <rect
+    x="6"
+    y="12"
+    width="99"
+    height="87"
+    rx="26"
+    fill="var(--logo-bg, #191b1f)"
+    stroke="var(--border, #34373d)"
+    stroke-width="1.5"
+  />
+  <!-- Chevron > -->
+  <path
+    d="M27 36 L55 54 L27 72"
+    fill="none"
+    stroke="var(--logo-accent, #ff7849)"
+    stroke-width="10.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Underscore _ -->
+  <line
+    x1="60"
+    y1="75"
+    x2="85"
+    y2="75"
+    stroke="var(--logo-accent, #ff7849)"
+    stroke-width="10"
+    stroke-linecap="round"
+  />
+</svg>

@@ -1,0 +1,221 @@
+---
+import Terminal from '../Terminal.astro';
+---
+
+<section id="zero-config" class="section">
+  <div class="container">
+    <div class="section-head">
+      <h2 class="section-title">
+        Drop the <span class="grad-inline">dotfile sprawl.</span>
+      </h2>
+      <p class="section-sub">
+        No prompt frameworks, patched fonts, or theme files to maintain.
+      </p>
+    </div>
+
+    <div class="compare-grid">
+      <div class="compare-card before">
+        <div class="card-header">
+          <span class="status-badge bad">Before</span>
+          <span class="card-label">Typical setup</span>
+        </div>
+
+        <div class="code-sprawl" aria-label="Typical multi-tool terminal configuration">
+          <pre><code><span class="cm"># 1. Install prompt engine &amp; shell plugins</span>
+<span class="fn">brew</span> install oh-my-posh
+<span class="fn">sh</span> -c <span class="str">"$(curl -fsSL .../ohmyzsh/install.sh)"</span>
+
+<span class="cm"># 2. Patch &amp; configure a Nerd Font everywhere</span>
+<span class="fn">oh-my-posh</span> font install Meslo
+
+<span class="cm"># 3. Maintain JSON themes &amp; shell hooks</span>
+<span class="kw">eval</span> <span class="str">"$(oh-my-posh init zsh --config theme.json)"</span>
+<span class="err">warning:</span> glyph 0xE0B0 missing — fallback □□</code></pre>
+        </div>
+      </div>
+
+      <div class="compare-card after">
+        <div class="after-glow" aria-hidden="true"></div>
+        <div class="card-header">
+          <span class="status-badge good">With daX</span>
+          <span class="card-label">Just open it</span>
+        </div>
+
+        <div class="dax-preview-wrap">
+          <Terminal os="mac" preset="build" tabs={['zsh', 'README.md']} compact={true} />
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .section {
+    padding: 108px 24px;
+    position: relative;
+  }
+  .container {
+    max-width: var(--max-w);
+    margin: 0 auto;
+  }
+  .section-head {
+    max-width: 580px;
+    margin: 0 auto 56px;
+    text-align: center;
+  }
+  .section-title {
+    margin: 0 0 14px;
+    font-family: var(--font-display);
+    font-size: clamp(1.95rem, 3.6vw, 2.85rem);
+    font-weight: 700;
+    line-height: 1.13;
+    letter-spacing: -0.03em;
+    color: var(--text);
+  }
+  .grad-inline {
+    background: var(--grad-text);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .section-sub {
+    margin: 0;
+    font-size: 16.5px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+
+  .compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+    align-items: stretch;
+  }
+  .compare-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 28px;
+    border-radius: 22px;
+    min-width: 0;
+  }
+  .compare-card.before {
+    background: var(--surface-card);
+    border: 1px solid var(--border);
+  }
+  .compare-card.after {
+    background: var(--surface-featured);
+    border: 1px solid rgba(var(--accent-rgb-1), 0.36);
+    box-shadow:
+      0 24px 60px -24px var(--glow-primary),
+      0 14px 40px -20px var(--glow-secondary),
+      inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    overflow: hidden;
+  }
+  .after-glow {
+    position: absolute;
+    top: -80px;
+    right: -60px;
+    width: 240px;
+    height: 200px;
+    background: radial-gradient(circle, rgba(var(--accent-rgb-1), 0.25), rgba(var(--accent-rgb-2), 0.16) 50%, transparent 72%);
+    filter: blur(28px);
+    pointer-events: none;
+  }
+
+  .card-header {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .status-badge {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .status-badge.bad {
+    color: #fca5a5;
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(239, 68, 68, 0.28);
+  }
+  .status-badge.good {
+    color: var(--badge-text);
+    background: var(--badge-bg);
+    border: 1px solid var(--badge-border);
+  }
+  .card-label {
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .code-sprawl {
+    flex: 1;
+    width: 100%;
+    min-width: 0;
+    border-radius: 14px;
+    background: rgba(8, 7, 13, 0.78);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+  }
+  .code-sprawl pre {
+    margin: 0;
+    width: 100%;
+    padding: 20px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 1.75;
+    color: #d6d3e1;
+    overflow-x: auto;
+  }
+  .code-sprawl .cm { color: #6e6980; }
+  .code-sprawl .fn { color: var(--accent-3); }
+  .code-sprawl .kw { color: var(--accent-2); }
+  .code-sprawl .str { color: #9c95b0; }
+  .code-sprawl .err { color: #f87171; font-weight: 600; }
+
+  .dax-preview-wrap {
+    position: relative;
+    z-index: 1;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .dax-preview-wrap :global(.dax-term) {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    max-width: 100%;
+    box-shadow: 0 20px 50px -22px rgba(0, 0, 0, 0.72);
+  }
+  .dax-preview-wrap :global(.dax-term .body) {
+    flex: 1;
+    font-size: 12.5px;
+    padding: 18px 16px 20px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+  }
+
+  @media (max-width: 960px) {
+    .compare-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 640px) {
+    .section { padding: 76px 16px; }
+    .section-head { margin-bottom: 40px; }
+    .compare-card { padding: 18px; }
+    .code-sprawl pre { font-size: 11px; padding: 14px; }
+    .dax-preview-wrap :global(.dax-term .body) { font-size: 11px; }
+  }
+</style>

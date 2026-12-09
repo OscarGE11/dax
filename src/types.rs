@@ -112,25 +112,28 @@ impl RgbColor {
 pub mod theme {
     use super::RgbColor;
 
-    // Window & chrome
-    pub const BG_MAIN: RgbColor = RgbColor::new(0x0F, 0x11, 0x1A);
-    pub const BG_TITLEBAR: RgbColor = RgbColor::new(0x14, 0x17, 0x20);
-    pub const BG_TAB_ACTIVE: RgbColor = RgbColor::new(0x1D, 0x21, 0x2E);
-    pub const BG_TAB_HOVER: RgbColor = RgbColor::new(0x22, 0x27, 0x36);
-    pub const BORDER_SUBTLE: RgbColor = RgbColor::new(0x25, 0x2A, 0x38);
-    pub const FG_DEFAULT: RgbColor = RgbColor::new(0xE6, 0xEA, 0xF2);
-    pub const FG_MUTED: RgbColor = RgbColor::new(0x8B, 0x93, 0xA7);
-    pub const CURSOR_COLOR: RgbColor = RgbColor::new(0xF2, 0xF4, 0xF8);
-    pub const SELECTION_BG: RgbColor = RgbColor::new(0x2E, 0x3B, 0x57);
-    pub const DAX_ACCENT_BLUE: RgbColor = RgbColor::new(0x0A, 0x78, 0xFF);
+    // Window & chrome (graphite + coral palette)
+    pub const BG_MAIN: RgbColor = RgbColor::new(0x10, 0x11, 0x13);
+    pub const BG_TITLEBAR: RgbColor = RgbColor::new(0x19, 0x1B, 0x1F);
+    pub const BG_TAB_ACTIVE: RgbColor = RgbColor::new(0x23, 0x26, 0x2C);
+    pub const BG_TAB_HOVER: RgbColor = RgbColor::new(0x2C, 0x2F, 0x36);
+    pub const BORDER_SUBTLE: RgbColor = RgbColor::new(0x34, 0x37, 0x3D);
+    pub const FG_DEFAULT: RgbColor = RgbColor::new(0xF4, 0xF4, 0xF5);
+    pub const FG_MUTED: RgbColor = RgbColor::new(0xA1, 0xA1, 0xAA);
+    pub const CURSOR_COLOR: RgbColor = RgbColor::new(0xF4, 0xF4, 0xF5);
+    pub const SELECTION_BG: RgbColor = RgbColor::new(0x3C, 0x2B, 0x24);
+    pub const DAX_ACCENT_BLUE: RgbColor = RgbColor::new(0xFF, 0x78, 0x49);
+    pub const ACCENT_SECONDARY: RgbColor = RgbColor::new(0x73, 0x77, 0x80);
+    pub const TEXT_ON_ACCENT: RgbColor = RgbColor::new(0x10, 0x11, 0x13);
 
     // Prompt pills (CWD capsule + chevron separator + optional Git branch capsule)
-    pub const PILL_CWD_BG: RgbColor = RgbColor::new(0x5E, 0x54, 0xA4); // muted indigo/purple
+    pub const PILL_CWD_BG: RgbColor = RgbColor::new(0xFF, 0x78, 0x49); // coral accent
+    pub const PILL_CWD_FG: RgbColor = RgbColor::new(0x10, 0x11, 0x13); // dark ink on accent
     pub const PILL_GIT_BG: RgbColor = RgbColor::new(0x23, 0x7A, 0x63); // emerald-teal
-    pub const PILL_CHEVRON_OK: RgbColor = RgbColor::new(0x76, 0x7E, 0x94); // subtle gray `>`
+    pub const PILL_CHEVRON_OK: RgbColor = RgbColor::new(0x73, 0x77, 0x80); // secondary slate `>`
     pub const PILL_CHEVRON_ERR: RgbColor = RgbColor::new(0xE0, 0x6C, 0x75); // soft red `>` on error
     pub const PILL_STATUS_ERR_BG: RgbColor = RgbColor::new(0xD9, 0x53, 0x6F); // spawn error accent
-    pub const PILL_FG: RgbColor = RgbColor::new(0xF4, 0xF6, 0xFA);
+    pub const PILL_FG: RgbColor = RgbColor::new(0xF4, 0xF4, 0xF5);
 
     // 16 ANSI colors (One Dark / modern dark palette)
     pub const ANSI_16: [RgbColor; 16] = [

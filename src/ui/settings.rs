@@ -313,7 +313,7 @@ pub fn show_settings_modal(
                                     p.rect_filled(
                                         badge_rect,
                                         CornerRadius::same(10),
-                                        Color32::from_rgba_unmultiplied(0x0A, 0x78, 0xFF, 38),
+                                        Color32::from_rgba_unmultiplied(0xFF, 0x78, 0x49, 38),
                                     );
                                     p.text(
                                         badge_rect.center(),
@@ -457,7 +457,7 @@ pub fn show_settings_modal(
                 );
 
                 let done_bg = if done_resp.hovered() {
-                    Color32::from_rgb(0x22, 0x89, 0xFF)
+                    Color32::from_rgb(0xFF, 0x8E, 0x66)
                 } else {
                     color32(theme::DAX_ACCENT_BLUE)
                 };
@@ -467,7 +467,7 @@ pub fn show_settings_modal(
                     Align2::CENTER_CENTER,
                     "Done",
                     FontId::new(12.5, FontFamily::Proportional),
-                    Color32::WHITE,
+                    color32(theme::TEXT_ON_ACCENT),
                 );
 
                 if new_tab_resp.clicked() {

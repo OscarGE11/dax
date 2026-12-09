@@ -1,0 +1,311 @@
+/*
+ * daX Nebula — Theme Token Architecture
+ * -------------------------------------
+ * Default (:root / graphite-coral):
+ *   background:      #101113
+ *   surface:         #191B1F
+ *   border:          #34373D
+ *   textPrimary:     #F4F4F5
+ *   textMuted:       #A1A1AA
+ *   accentPrimary:   #FF7849
+ *   accentSecondary: #737780
+ *   textOnAccent:    #101113
+ */
+
+:root,
+[data-theme='graphite-coral'] {
+  /* Surfaces */
+  --bg: #101113;
+  --bg-nav: rgba(16, 17, 19, 0.84);
+  --surface: #191b1f;
+  --surface-2: #23262c;
+  --surface-card: linear-gradient(180deg, #1b1d22 0%, #16181c 100%);
+  --surface-featured: linear-gradient(165deg, #1e2025 0%, #15171a 100%);
+  --border: #34373d;
+  --border-strong: #454952;
+
+  /* Typography */
+  --text: #f4f4f5;
+  --muted: #a1a1aa;
+  --muted-dim: #737780;
+  --text-on-accent: #101113;
+
+  /* Core Accents */
+  --accent-1: #ff7849;
+  --accent-2: #737780;
+  --accent-3: #ff9c78;
+  --accent-rgb-1: 255, 120, 73;
+  --accent-rgb-2: 115, 119, 128;
+
+  /* Semantic gradients & glows (clean, tactile, understated) */
+  --grad-primary: linear-gradient(135deg, #ff7849 0%, #ff9068 100%);
+  --grad-btn: #ff7849;
+  --grad-text: linear-gradient(96deg, #ff9f7a 0%, #ff7849 58%, #f4f4f5 100%);
+  --grad-border: linear-gradient(145deg, rgba(255, 120, 73, 0.58) 0%, #34373d 48%, rgba(115, 119, 128, 0.45) 100%);
+  --glow-primary: rgba(255, 120, 73, 0.32);
+  --glow-secondary: rgba(115, 119, 128, 0.2);
+
+  /* Chips & badges */
+  --badge-text: #ff9f7a;
+  --badge-bg: rgba(255, 120, 73, 0.12);
+  --badge-border: rgba(255, 120, 73, 0.34);
+  --code-text: #ff9c78;
+
+  /* Icon tiles (monochrome graphite + coral pop — cohesive & calm) */
+  --tile-1: #ff7849;
+  --tile-2: #23262c;
+  --tile-3: #23262c;
+  --tile-4: #23262c;
+  --tile-5: #23262c;
+  --tile-6: #23262c;
+  --tile-icon: #ff7849;
+  --tile-icon-primary: #101113;
+
+  /* Brand logo */
+  --logo-bg: #191b1f;
+  --logo-accent: #ff7849;
+  --logo-shadow: #ff7849;
+}
+
+[data-theme='ember'] {
+  --text-on-accent: #ffffff;
+  --tile-icon: #ffffff;
+  --tile-icon-primary: #ffffff;
+  /* Surfaces */
+  --bg: #0b0812;
+  --bg-nav: rgba(11, 8, 18, 0.78);
+  --surface: #130e1f;
+  --surface-2: #191329;
+  --surface-card: linear-gradient(180deg, rgba(27, 20, 43, 0.78) 0%, rgba(15, 11, 25, 0.9) 100%);
+  --surface-featured: linear-gradient(165deg, rgba(35, 22, 48, 0.92) 0%, rgba(17, 12, 28, 0.96) 100%);
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  /* Typography */
+  --text: #f7f4fb;
+  --muted: #aba3be;
+  --muted-dim: #7b7391;
+
+  /* Core Accents (Vermilion Orange + Electric Purple) */
+  --accent-1: #ff5a26;
+  --accent-2: #9353ff;
+  --accent-3: #ff8a5b;
+  --accent-rgb-1: 255, 90, 38;
+  --accent-rgb-2: 147, 83, 255;
+
+  /* Semantic gradients & glows */
+  --grad-primary: linear-gradient(135deg, #ff5a26 0%, #e04664 52%, #9353ff 100%);
+  --grad-btn: linear-gradient(135deg, #ff5a26 0%, #ff4538 42%, #9353ff 100%);
+  --grad-text: linear-gradient(96deg, #ff9a6c 0%, #ff5a26 38%, #a86eff 86%);
+  --grad-border: linear-gradient(140deg, rgba(255, 122, 74, 0.62) 0%, rgba(255, 90, 38, 0.35) 38%, rgba(147, 83, 255, 0.55) 78%, rgba(255, 255, 255, 0.12) 100%);
+  --glow-primary: rgba(255, 90, 38, 0.55);
+  --glow-secondary: rgba(147, 83, 255, 0.52);
+
+  /* Chips & badges */
+  --badge-text: #ffb499;
+  --badge-bg: rgba(255, 90, 38, 0.14);
+  --badge-border: rgba(255, 90, 38, 0.34);
+  --code-text: #ffb499;
+
+  /* Icon tiles (6 harmonious shades) */
+  --tile-1: linear-gradient(135deg, #ff5a26, #ff8547);
+  --tile-2: linear-gradient(135deg, #8b46ff, #c084fc);
+  --tile-3: linear-gradient(135deg, #e84855, #ff6b35);
+  --tile-4: linear-gradient(135deg, #6d3fd1, #9b5cff);
+  --tile-5: linear-gradient(135deg, #ff6f3c, #f43f5e);
+  --tile-6: linear-gradient(135deg, #7c3aed, #ff5a26);
+
+  /* Brand logo icon tint */
+  --logo-bg: #161124;
+  --logo-accent: #ff5a26;
+  --logo-shadow: #9353ff;
+}
+
+[data-theme='midnight-flame'] {
+  --text-on-accent: #ffffff;
+  --tile-icon: #ffffff;
+  --tile-icon-primary: #ffffff;
+  --bg: #070b14;
+  --bg-nav: rgba(7, 11, 20, 0.8);
+  --surface: #0e1526;
+  --surface-2: #141e35;
+  --surface-card: linear-gradient(180deg, rgba(18, 27, 48, 0.78) 0%, rgba(11, 16, 30, 0.9) 100%);
+  --surface-featured: linear-gradient(165deg, rgba(21, 31, 56, 0.92) 0%, rgba(12, 18, 34, 0.96) 100%);
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  --text: #f3f6fc;
+  --muted: #9aa7c2;
+  --muted-dim: #6e7b96;
+
+  --accent-1: #ff5526;
+  --accent-2: #7c5cff;
+  --accent-3: #ff9466;
+  --accent-rgb-1: 255, 85, 38;
+  --accent-rgb-2: 124, 92, 255;
+
+  --grad-primary: linear-gradient(135deg, #ff5526 0%, #e04f5f 52%, #7c5cff 100%);
+  --grad-btn: linear-gradient(135deg, #ff5526 0%, #f0483e 45%, #7c5cff 100%);
+  --grad-text: linear-gradient(96deg, #ff9966 0%, #ff5526 42%, #9a7dff 90%);
+  --grad-border: linear-gradient(140deg, rgba(255, 116, 66, 0.62) 0%, rgba(255, 85, 38, 0.34) 40%, rgba(124, 92, 255, 0.55) 78%, rgba(255, 255, 255, 0.12) 100%);
+  --glow-primary: rgba(255, 85, 38, 0.54);
+  --glow-secondary: rgba(124, 92, 255, 0.5);
+
+  --badge-text: #ffae8f;
+  --badge-bg: rgba(255, 85, 38, 0.14);
+  --badge-border: rgba(255, 85, 38, 0.34);
+  --code-text: #ffae8f;
+
+  --tile-1: linear-gradient(135deg, #ff5526, #ff8547);
+  --tile-2: linear-gradient(135deg, #6366f1, #9b6bff);
+  --tile-3: linear-gradient(135deg, #ff6b35, #f59e0b);
+  --tile-4: linear-gradient(135deg, #3b5bfd, #7c5cff);
+  --tile-5: linear-gradient(135deg, #ef4444, #ff6b35);
+  --tile-6: linear-gradient(135deg, #7c5cff, #ff5526);
+
+  --logo-bg: #111829;
+  --logo-accent: #ff5526;
+  --logo-shadow: #7c5cff;
+}
+
+[data-theme='dusk-orchid'] {
+  --text-on-accent: #ffffff;
+  --tile-icon: #ffffff;
+  --tile-icon-primary: #ffffff;
+  --bg: #0c0916;
+  --bg-nav: rgba(12, 9, 22, 0.8);
+  --surface: #151026;
+  --surface-2: #1d1634;
+  --surface-card: linear-gradient(180deg, rgba(30, 22, 54, 0.78) 0%, rgba(16, 12, 30, 0.9) 100%);
+  --surface-featured: linear-gradient(165deg, rgba(38, 26, 66, 0.92) 0%, rgba(18, 13, 34, 0.96) 100%);
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  --text: #f7f4ff;
+  --muted: #aea4c8;
+  --muted-dim: #7b7196;
+
+  --accent-1: #a855f7;
+  --accent-2: #ff6433;
+  --accent-3: #d8b4fe;
+  --accent-rgb-1: 168, 85, 247;
+  --accent-rgb-2: 255, 100, 51;
+
+  --grad-primary: linear-gradient(135deg, #9333ea 0%, #c04bf5 48%, #ff6433 100%);
+  --grad-btn: linear-gradient(135deg, #8b5cf6 0%, #a855f7 50%, #ff6433 100%);
+  --grad-text: linear-gradient(96deg, #d8b4fe 0%, #a855f7 42%, #ff7242 90%);
+  --grad-border: linear-gradient(140deg, rgba(192, 132, 252, 0.6) 0%, rgba(168, 85, 247, 0.35) 40%, rgba(255, 100, 51, 0.55) 80%, rgba(255, 255, 255, 0.12) 100%);
+  --glow-primary: rgba(168, 85, 247, 0.56);
+  --glow-secondary: rgba(255, 100, 51, 0.48);
+
+  --badge-text: #e2c6ff;
+  --badge-bg: rgba(168, 85, 247, 0.15);
+  --badge-border: rgba(168, 85, 247, 0.36);
+  --code-text: #d8b4fe;
+
+  --tile-1: linear-gradient(135deg, #9333ea, #c084fc);
+  --tile-2: linear-gradient(135deg, #ff6433, #ff8f5c);
+  --tile-3: linear-gradient(135deg, #7c3aed, #a855f7);
+  --tile-4: linear-gradient(135deg, #c026d3, #ff6433);
+  --tile-5: linear-gradient(135deg, #6366f1, #a855f7);
+  --tile-6: linear-gradient(135deg, #a855f7, #ff6433);
+
+  --logo-bg: #19122c;
+  --logo-accent: #c084fc;
+  --logo-shadow: #ff6433;
+}
+
+[data-theme='rust-mint'] {
+  --text-on-accent: #ffffff;
+  --tile-icon: #ffffff;
+  --tile-icon-primary: #ffffff;
+  /* Inspired directly by the uploaded mouse: vermilion orange + tiny mint LED + dark graphite */
+  --bg: #090b10;
+  --bg-nav: rgba(9, 11, 16, 0.82);
+  --surface: #11151f;
+  --surface-2: #171d2b;
+  --surface-card: linear-gradient(180deg, rgba(22, 27, 39, 0.78) 0%, rgba(13, 16, 24, 0.9) 100%);
+  --surface-featured: linear-gradient(165deg, rgba(26, 24, 34, 0.92) 0%, rgba(13, 16, 24, 0.96) 100%);
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  --text: #f5f6f8;
+  --muted: #9da6b8;
+  --muted-dim: #717a8c;
+
+  --accent-1: #ff5722;
+  --accent-2: #2dd4bf;
+  --accent-3: #ff8a50;
+  --accent-rgb-1: 255, 87, 34;
+  --accent-rgb-2: 45, 212, 191;
+
+  --grad-primary: linear-gradient(135deg, #ff5722 0%, #ff7849 58%, #2dd4bf 100%);
+  --grad-btn: linear-gradient(135deg, #ff5722 0%, #ff6b35 65%, #e64a19 100%);
+  --grad-text: linear-gradient(96deg, #ff8f5c 0%, #ff5722 48%, #2dd4bf 100%);
+  --grad-border: linear-gradient(140deg, rgba(255, 107, 53, 0.62) 0%, rgba(255, 87, 34, 0.34) 44%, rgba(45, 212, 191, 0.5) 82%, rgba(255, 255, 255, 0.12) 100%);
+  --glow-primary: rgba(255, 87, 34, 0.55);
+  --glow-secondary: rgba(45, 212, 191, 0.36);
+
+  --badge-text: #7ef2e2;
+  --badge-bg: rgba(45, 212, 191, 0.12);
+  --badge-border: rgba(45, 212, 191, 0.34);
+  --code-text: #ff9f76;
+
+  --tile-1: linear-gradient(135deg, #ff5722, #ff8a50);
+  --tile-2: linear-gradient(135deg, #14b8a6, #2dd4bf);
+  --tile-3: linear-gradient(135deg, #f97316, #fb923c);
+  --tile-4: linear-gradient(135deg, #237a63, #2dd4bf);
+  --tile-5: linear-gradient(135deg, #ea580c, #ff5722);
+  --tile-6: linear-gradient(135deg, #0d9488, #ff5722);
+
+  --logo-bg: #131722;
+  --logo-accent: #ff5722;
+  --logo-shadow: #2dd4bf;
+}
+
+[data-theme='crimson-violet'] {
+  --text-on-accent: #ffffff;
+  --tile-icon: #ffffff;
+  --tile-icon-primary: #ffffff;
+  --bg: #0e0812;
+  --bg-nav: rgba(14, 8, 18, 0.8);
+  --surface: #180f1f;
+  --surface-2: #22152c;
+  --surface-card: linear-gradient(180deg, rgba(34, 20, 44, 0.78) 0%, rgba(18, 10, 24, 0.9) 100%);
+  --surface-featured: linear-gradient(165deg, rgba(44, 22, 52, 0.92) 0%, rgba(20, 11, 27, 0.96) 100%);
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  --text: #faf4f8;
+  --muted: #b8a3bc;
+  --muted-dim: #85708a;
+
+  --accent-1: #ff6b2b;
+  --accent-2: #d946ef;
+  --accent-3: #ffaa5c;
+  --accent-rgb-1: 255, 107, 43;
+  --accent-rgb-2: 217, 70, 239;
+
+  --grad-primary: linear-gradient(135deg, #ff6b2b 0%, #ec4899 52%, #a855f7 100%);
+  --grad-btn: linear-gradient(135deg, #ff6b2b 0%, #f43f5e 50%, #c026d3 100%);
+  --grad-text: linear-gradient(96deg, #ffb46b 0%, #ff6b2b 38%, #e879f9 92%);
+  --grad-border: linear-gradient(140deg, rgba(255, 140, 82, 0.62) 0%, rgba(255, 107, 43, 0.36) 38%, rgba(217, 70, 239, 0.55) 78%, rgba(255, 255, 255, 0.12) 100%);
+  --glow-primary: rgba(255, 107, 43, 0.55);
+  --glow-secondary: rgba(217, 70, 239, 0.48);
+
+  --badge-text: #ffc299;
+  --badge-bg: rgba(255, 107, 43, 0.14);
+  --badge-border: rgba(255, 107, 43, 0.34);
+  --code-text: #f0abfc;
+
+  --tile-1: linear-gradient(135deg, #ff6b2b, #ff9f43);
+  --tile-2: linear-gradient(135deg, #c026d3, #e879f9);
+  --tile-3: linear-gradient(135deg, #f43f5e, #ff6b2b);
+  --tile-4: linear-gradient(135deg, #9333ea, #d946ef);
+  --tile-5: linear-gradient(135deg, #ff7b3a, #ec4899);
+  --tile-6: linear-gradient(135deg, #d946ef, #ff6b2b);
+
+  --logo-bg: #1c1024;
+  --logo-accent: #ff6b2b;
+  --logo-shadow: #d946ef;
+}

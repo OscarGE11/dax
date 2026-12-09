@@ -1,8 +1,8 @@
 //! Native GPU vector prompt pills painted directly with `egui::Painter`.
 //!
 //! Renders the clean 2-capsule prompt for any `TerminalRow` carrying `PromptInfo`:
-//!   1. CWD pill (indigo/purple `#5E54A4` capsule, outline folder vector icon + path)
-//!   2. Chevron `>` separator (`#767E94` when exit_code == 0, `#E06C75` on error)
+//!   1. CWD pill (coral `#FF7849` capsule, dark ink `#101113` outline folder icon + path)
+//!   2. Chevron `>` separator (`#737780` when exit_code == 0, `#E06C75` on error)
 //!   3. Optional Git branch pill (emerald-teal `#237A63` capsule, branch icon + branch name)
 
 use std::sync::Arc;
@@ -193,12 +193,14 @@ pub fn paint_prompt_pills(
     font_id: &FontId,
     info: &PromptInfo,
 ) -> f32 {
+    let cwd_fg = color32(theme::PILL_CWD_FG);
     let fg = color32(theme::PILL_FG);
     let pill_font = FontId::new((font_id.size * 0.88).max(10.0), font_id.family.clone());
 
     let mut galleys: Vec<Arc<Galley>> = Vec::with_capacity(2);
     let layout = compute_pill_layout_with_measurer(info, row_height, |text| {
-        let g = painter.layout_no_wrap(text.to_owned(), pill_font.clone(), fg);
+        let color = if galleys.is_empty() { cwd_fg } else { fg };
+        let g = painter.layout_no_wrap(text.to_owned(), pill_font.clone(), color);
         let w = g.size().x;
         galleys.push(g);
         w
@@ -220,14 +222,14 @@ pub fn paint_prompt_pills(
         origin.x + layout.cwd_segment.icon_x,
         mid_y,
         layout.icon_size,
-        fg,
+        cwd_fg,
     );
     if let Some(g) = galleys.first() {
         let text_y = mid_y - g.size().y * 0.5;
         painter.galley(
             pos2(origin.x + layout.cwd_segment.text_x, text_y),
             Arc::clone(g),
-            fg,
+            cwd_fg,
         );
     }
 

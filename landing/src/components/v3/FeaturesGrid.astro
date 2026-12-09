@@ -1,0 +1,213 @@
+---
+const cards = [
+  {
+    key: 'prompt',
+    title: 'Powerline prompt, built in',
+    body: 'CWD, Git branch, and exit-status pills rendered on the GPU. No OhMyPosh, OhMyZsh, or Nerd Fonts.',
+    tile: 'var(--tile-1)',
+  },
+  {
+    key: 'markdown',
+    title: 'Native Markdown viewer',
+    body: 'Open any .md file in a tab with outline, find, syntax highlighting, live reload, and “Open terminal here”.',
+    tile: 'var(--tile-2)',
+  },
+  {
+    key: 'native',
+    title: 'Native & GPU-fast',
+    body: 'Written in 100% safe Rust with eframe/glow. Instant startup, tiny footprint, smooth scrolling.',
+    tile: 'var(--tile-3)',
+  },
+  {
+    key: 'shells',
+    title: 'Every shell you use',
+    body: 'Zsh, Bash, and Fish on macOS. Git Bash, PowerShell, and CMD on Windows via ConPTY.',
+    tile: 'var(--tile-4)',
+  },
+  {
+    key: 'tabs',
+    title: 'Clean, borderless UI',
+    body: 'Dark rounded window with integrated tabs, shell profile picker, and persistent Settings.',
+    tile: 'var(--tile-5)',
+  },
+  {
+    key: 'security',
+    title: 'Private & hardened',
+    body: 'Zero network calls, zero telemetry, no OSC 52 clipboard leaks, and paste-jacking protection.',
+    tile: 'var(--tile-6)',
+  },
+];
+---
+
+<section id="features" class="section">
+  <div class="container">
+    <div class="section-head">
+      <h2 class="section-title">
+        Engineered for speed.<br />
+        <span class="grad-inline">Ready out of the box.</span>
+      </h2>
+    </div>
+
+    <div class="feat-grid">
+      {cards.map((c, idx) => (
+        <article class="feat-card">
+          <div class:list={['icon-tile', { primary: idx === 0 }]} style={`background: ${c.tile};`}>
+            {c.key === 'prompt' && (
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m6 9 4 3-4 3" />
+                <path d="M13 15h5" />
+                <rect x="2.5" y="4.5" width="19" height="15" rx="3.5" />
+              </svg>
+            )}
+            {c.key === 'markdown' && (
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5z" />
+                <path d="M7.5 15V9l2.5 3 2.5-3v6" />
+                <path d="M16.5 9v6m0 0-2-2m2 2 2-2" />
+              </svg>
+            )}
+            {c.key === 'native' && (
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M13 2 4.5 13.5H12L11 22l8.5-11.5H12L13 2Z" />
+              </svg>
+            )}
+            {c.key === 'shells' && (
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="6" cy="6" r="2.5" />
+                <circle cx="18" cy="6" r="2.5" />
+                <circle cx="12" cy="18" r="2.5" />
+                <path d="M8 7.5 11 15.5M16 7.5 13 15.5M8.5 6h7" />
+              </svg>
+            )}
+            {c.key === 'tabs' && (
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="3" />
+                <path d="M3 9h18" />
+                <path d="M9 4v5M15 4v5" />
+              </svg>
+            )}
+            {c.key === 'security' && (
+              <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3 4.5 6v5.5c0 4.7 3.2 8.7 7.5 9.8 4.3-1.1 7.5-5.1 7.5-9.8V6L12 3Z" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+            )}
+          </div>
+          <h3>{c.title}</h3>
+          <p>{c.body}</p>
+        </article>
+      ))}
+    </div>
+  </div>
+</section>
+
+<style>
+  .section {
+    padding: 108px 24px;
+    position: relative;
+  }
+  .container {
+    max-width: var(--max-w);
+    margin: 0 auto;
+  }
+  .section-head {
+    max-width: 620px;
+    margin: 0 auto 56px;
+    text-align: center;
+  }
+  .section-title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: clamp(1.95rem, 3.6vw, 2.85rem);
+    font-weight: 700;
+    line-height: 1.13;
+    letter-spacing: -0.03em;
+    color: var(--text);
+  }
+  .grad-inline {
+    background: var(--grad-text);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .feat-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 20px;
+  }
+  .feat-card {
+    position: relative;
+    padding: 28px;
+    border-radius: 20px;
+    background: var(--surface-card);
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    transition: transform 0.24s ease, box-shadow 0.24s ease;
+    overflow: hidden;
+  }
+  .feat-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 20px;
+    padding: 1px;
+    background: var(--grad-border);
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    opacity: 0;
+    transition: opacity 0.24s ease;
+    pointer-events: none;
+  }
+  .feat-card:hover {
+    transform: translateY(-3px);
+    box-shadow:
+      0 22px 44px -22px var(--glow-primary),
+      0 14px 30px -18px var(--glow-secondary);
+  }
+  .feat-card:hover::before { opacity: 1; }
+
+  .icon-tile {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    margin-bottom: 22px;
+    color: var(--tile-icon, #ff7849);
+    border: 1px solid var(--border);
+  }
+  .icon-tile.primary {
+    color: var(--tile-icon-primary, #101113);
+    border-color: rgba(255, 255, 255, 0.16);
+    box-shadow: 0 10px 26px -8px var(--glow-primary);
+  }
+  .feat-card h3 {
+    margin: 0 0 10px;
+    font-family: var(--font-display);
+    font-size: 17.5px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    color: var(--text);
+  }
+  .feat-card p {
+    margin: 0;
+    font-size: 14.5px;
+    line-height: 1.65;
+    color: var(--muted);
+  }
+
+  @media (max-width: 960px) {
+    .feat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 640px) {
+    .section { padding: 76px 16px; }
+    .section-head { margin-bottom: 40px; }
+    .feat-grid { grid-template-columns: minmax(0, 1fr); }
+    .feat-card { padding: 22px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .feat-card, .feat-card::before { transition: none; }
+  }
+</style>

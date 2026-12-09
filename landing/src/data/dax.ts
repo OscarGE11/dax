@@ -1,0 +1,92 @@
+// Single source of truth for daX product copy, shared by every landing variant.
+export const dax = {
+  name: 'daX',
+  tagline: 'The fast, native Rust terminal for Windows & macOS',
+  pitch:
+    'A GPU-rendered terminal with a built-in Powerline prompt, tabs, a Markdown viewer and zero telemetry. No OhMyPosh, no OhMyZsh, no Nerd Fonts. Just open it.',
+  version: '0.5.0',
+  repo: 'https://github.com/OscarGE11/dax',
+  releases: 'https://github.com/OscarGE11/dax/releases/latest',
+  issues: 'https://github.com/OscarGE11/dax/issues',
+  license: 'Open source',
+  buildCmd: 'cargo build --release --locked',
+  cloneCmd: 'git clone https://github.com/OscarGE11/dax && cd dax',
+};
+
+export const downloads = [
+  {
+    os: 'macOS',
+    arch: 'Apple Silicon (M1–M4)',
+    file: 'daX-0.5.0-macos-arm64.dmg',
+    note: 'Drag to Applications. No admin password.',
+  },
+  {
+    os: 'Windows',
+    arch: 'x86_64',
+    file: 'daX-0.5.0-windows-x86_64-setup.exe',
+    note: 'Per-user install. No admin rights.',
+  },
+];
+
+export const features = [
+  {
+    key: 'prompt',
+    title: 'Powerline prompt, built in',
+    body: 'CWD, Git branch and exit-status pills rendered natively on the GPU. No OhMyPosh, OhMyZsh or Nerd Fonts required.',
+  },
+  {
+    key: 'markdown',
+    title: 'Markdown viewer',
+    body: 'GitHub-flavored preview with outline, find, syntax highlighting, live reload and one-click “open terminal here”.',
+  },
+  {
+    key: 'native',
+    title: 'Native & GPU-fast',
+    body: 'Written in Rust with eframe/glow. Tiny footprint, instant startup, smooth scrolling.',
+  },
+  {
+    key: 'shells',
+    title: 'Every shell you use',
+    body: 'Zsh, Bash and Fish on macOS. Git Bash, PowerShell and CMD on Windows via ConPTY. Pick your default in Settings.',
+  },
+  {
+    key: 'tabs',
+    title: 'Tabs & borderless window',
+    body: 'Dark rounded window with an integrated tab bar, shell profile selector and settings — all where you expect them.',
+  },
+  {
+    key: 'security',
+    title: 'Secure by design',
+    body: '100% safe Rust, zero network access, zero telemetry, paste-jacking protection and no OSC 52 clipboard access.',
+  },
+];
+
+export const security = [
+  '100% safe Rust — no unsafe application code',
+  'Zero network access, zero telemetry',
+  'No OSC 52: output can’t touch your clipboard',
+  'Bracketed paste + control-sequence stripping',
+  'Local-only Git inspection, bounded .git reads',
+  'Audited builds: cargo audit, clippy, SHA256SUMS',
+];
+
+export const shells = {
+  macOS: ['Zsh', 'Bash', 'Fish'],
+  Windows: ['Git Bash', 'PowerShell', 'CMD'],
+};
+
+export const shortcuts = [
+  { action: 'New tab', mac: '⌘ T', win: 'Ctrl Shift T' },
+  { action: 'Close tab', mac: '⌘ W', win: 'Ctrl Shift W' },
+  { action: 'Open Markdown', mac: '⌘ O', win: 'Ctrl O' },
+  { action: 'Find in Markdown', mac: '⌘ F', win: 'Ctrl F' },
+  { action: 'Settings', mac: '⌘ ,', win: 'Ctrl ,' },
+  { action: 'Copy / Paste', mac: '⌘ C / ⌘ V', win: 'Ctrl Shift C / V' },
+];
+
+export const stats = [
+  { value: '100%', label: 'safe Rust' },
+  { value: '0', label: 'telemetry calls' },
+  { value: '6', label: 'shells supported' },
+  { value: '0', label: 'fonts to install' },
+];

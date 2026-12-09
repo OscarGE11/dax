@@ -1,0 +1,199 @@
+---
+import Base from '../layouts/Base.astro';
+import { dax } from '../data/dax';
+import '../styles/nebula-themes.css';
+import HeroNebula from '../components/v3/HeroNebula.astro';
+import FeaturesGrid from '../components/v3/FeaturesGrid.astro';
+import ZeroConfig from '../components/v3/ZeroConfig.astro';
+import EcosystemSecurity from '../components/v3/EcosystemSecurity.astro';
+import DownloadFooter from '../components/v3/DownloadFooter.astro';
+---
+
+<Base
+  title={`${dax.name} — ${dax.tagline}`}
+  description={dax.pitch}
+>
+  <Fragment slot="head">
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script is:inline>
+      // Apply ?theme=<id> before first paint to prevent color flash
+      (function () {
+        var valid = ['graphite-coral', 'ember', 'midnight-flame', 'dusk-orchid', 'rust-mint', 'crimson-violet'];
+        var t = new URLSearchParams(location.search).get('theme');
+        document.documentElement.dataset.theme = valid.indexOf(t) !== -1 ? t : 'graphite-coral';
+      })();
+    </script>
+  </Fragment>
+
+  <div class="v3-root">
+    <div class="bg-grid" aria-hidden="true"></div>
+    <div class="bg-noise" aria-hidden="true"></div>
+    <div class="bg-nebula-top" aria-hidden="true"></div>
+
+    <div class="v3-content">
+      <HeroNebula />
+      <main>
+        <div class="divider" aria-hidden="true"></div>
+        <FeaturesGrid />
+        <div class="divider" aria-hidden="true"></div>
+        <ZeroConfig />
+        <div class="divider" aria-hidden="true"></div>
+        <EcosystemSecurity />
+        <div class="divider" aria-hidden="true"></div>
+        <DownloadFooter />
+      </main>
+    </div>
+  </div>
+</Base>
+
+<script>
+  // Listen for live theme switches from /themes gallery iframe
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'set-theme' && typeof e.data.theme === 'string') {
+      document.documentElement.dataset.theme = e.data.theme;
+    }
+  });
+
+  // Hero interactive showcase switcher
+  const shotButtons = document.querySelectorAll<HTMLButtonElement>('[data-shot]');
+  const shotPanels = document.querySelectorAll<HTMLElement>('[data-panel]');
+
+  shotButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.shot;
+      shotButtons.forEach((b) => {
+        const isOn = b === btn;
+        b.classList.toggle('active', isOn);
+        b.setAttribute('aria-selected', String(isOn));
+      });
+      shotPanels.forEach((panel) => {
+        panel.classList.toggle('active', panel.dataset.panel === target);
+      });
+    });
+  });
+
+  // Copy-to-clipboard buttons
+  const copyButtons = document.querySelectorAll<HTMLButtonElement>('[data-copy]');
+
+  copyButtons.forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const text = btn.dataset.copy;
+      if (!text) return;
+      const label = btn.querySelector('span');
+      const original = label ? label.textContent : btn.textContent;
+
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+
+      btn.classList.add('copied');
+      if (label) label.textContent = 'Copied!';
+      window.setTimeout(() => {
+        btn.classList.remove('copied');
+        if (label && original) label.textContent = original;
+      }, 1800);
+    });
+  });
+</script>
+
+<style>
+  :global(html),
+  :global(body) {
+    background: var(--bg);
+    overflow-x: hidden;
+    transition: background-color 0.25s ease;
+  }
+
+  .v3-root {
+    --max-w: 1120px;
+    --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --font-display: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    position: relative;
+    width: 100%;
+    max-width: 100%;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    overflow-x: clip;
+    transition: background-color 0.25s ease, color 0.25s ease;
+  }
+
+  .v3-root :global(a:focus-visible),
+  .v3-root :global(button:focus-visible) {
+    outline: 2px solid var(--accent-1);
+    outline-offset: 2px;
+  }
+
+  .bg-grid {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image:
+      linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+    background-size: 56px 56px;
+    mask-image: radial-gradient(ellipse 85% 65% at 50% 12%, #000 35%, rgba(0, 0, 0, 0.25) 75%, transparent 100%);
+    -webkit-mask-image: radial-gradient(ellipse 85% 65% at 50% 12%, #000 35%, rgba(0, 0, 0, 0.25) 75%, transparent 100%);
+  }
+
+  .bg-noise {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 0.032;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+
+  .bg-nebula-top {
+    position: absolute;
+    top: -120px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(1240px, 100vw);
+    height: 620px;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(46% 52% at 36% 30%, rgba(var(--accent-rgb-1), 0.2), transparent 70%),
+      radial-gradient(44% 50% at 64% 34%, rgba(var(--accent-rgb-2), 0.2), transparent 72%);
+    filter: blur(60px);
+  }
+
+  .v3-content {
+    position: relative;
+    z-index: 1;
+  }
+
+  .divider {
+    max-width: var(--max-w);
+    margin: 0 auto;
+    height: 1px;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(var(--accent-rgb-1), 0.26) 28%,
+      rgba(var(--accent-rgb-2), 0.3) 50%,
+      rgba(var(--accent-rgb-1), 0.22) 72%,
+      transparent 100%
+    );
+  }
+</style>

@@ -1,0 +1,501 @@
+---
+import { dax } from '../../data/dax';
+import Terminal from '../Terminal.astro';
+import MarkdownViewer from '../MarkdownViewer.astro';
+import DaxLogo from './DaxLogo.astro';
+---
+
+<header class="nav" role="banner">
+  <div class="nav-inner">
+    <a href="#top" class="brand" aria-label="daX home">
+      <DaxLogo size={30} class="brand-icon" />
+      <span class="brand-name">{dax.name}</span>
+      <span class="brand-ver">v{dax.version}</span>
+    </a>
+
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#features">Features</a>
+      <a href="#zero-config">Zero Config</a>
+      <a href="#security">Security</a>
+      <a href="#download">Download</a>
+    </nav>
+
+    <div class="nav-actions">
+      <a href={dax.repo} target="_blank" rel="noopener noreferrer" class="nav-gh">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+          <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z" />
+        </svg>
+        <span>GitHub</span>
+      </a>
+      <a href="#download" class="nav-dl">Download</a>
+    </div>
+  </div>
+</header>
+
+<section id="top" class="hero">
+  <div class="hero-inner">
+    <div class="emblem-stage" aria-hidden="true">
+      <div class="nebula-aura"></div>
+      <div class="nebula-core"></div>
+      <div class="icon-frame">
+        <DaxLogo size={94} class="hero-icon" />
+      </div>
+    </div>
+
+    <a href={dax.releases} target="_blank" rel="noopener noreferrer" class="release-pill">
+      <span class="pulse-dot" aria-hidden="true"></span>
+      <span>v{dax.version}</span>
+      <span class="sep" aria-hidden="true">·</span>
+      <span class="muted-txt">macOS Apple Silicon &amp; Windows</span>
+    </a>
+
+    <h1 class="hero-title">
+      The native Rust terminal<br />
+      built for <span class="grad-word">instant flow</span>
+    </h1>
+
+    <p class="hero-sub">
+      GPU-rendered Powerline prompt, tabs, and a Markdown viewer — with zero config and zero telemetry.
+    </p>
+
+    <div class="hero-ctas">
+      <a href={dax.releases} target="_blank" rel="noopener noreferrer" class="btn-primary">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 19h16" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>Download v{dax.version}</span>
+      </a>
+      <a href={dax.repo} target="_blank" rel="noopener noreferrer" class="btn-secondary">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="m12 3 2.8 5.67 6.26.91-4.53 4.41 1.07 6.24L12 17.27 6.4 20.23l1.07-6.24L2.94 9.58l6.26-.91L12 3Z" stroke-linejoin="round" />
+        </svg>
+        <span>Star on GitHub</span>
+      </a>
+    </div>
+  </div>
+
+  <div class="showcase-wrap">
+    <div class="showcase-controls" role="tablist" aria-label="daX live preview views">
+      <button type="button" role="tab" aria-selected="true" class="tab-pill active" data-shot="mac">
+        <span class="dot d1"></span>macOS · Zsh
+      </button>
+      <button type="button" role="tab" aria-selected="false" class="tab-pill" data-shot="win">
+        <span class="dot d2"></span>Windows · ConPTY
+      </button>
+      <button type="button" role="tab" aria-selected="false" class="tab-pill" data-shot="md">
+        <span class="dot d3"></span>Markdown Viewer
+      </button>
+    </div>
+
+    <div class="showcase-frame">
+      <div class="frame-glow" aria-hidden="true"></div>
+      <div class="frame-border">
+        <div class="shot-panel active" data-panel="mac">
+          <Terminal os="mac" preset="git" tabs={['zsh', 'README.md', 'fish']} />
+        </div>
+        <div class="shot-panel" data-panel="win">
+          <Terminal os="win" preset="build" tabs={['Git Bash', 'PowerShell', 'CMD']} />
+        </div>
+        <div class="shot-panel" data-panel="md">
+          <MarkdownViewer showOutline={true} />
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    background: var(--bg-nav);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .nav-inner {
+    max-width: var(--max-w);
+    margin: 0 auto;
+    height: 64px;
+    padding: 0 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .brand-icon {
+    filter: drop-shadow(0 0 12px rgba(var(--accent-rgb-1), 0.4));
+  }
+  .brand-name {
+    font-family: var(--font-display);
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+  .brand-ver {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border-radius: 999px;
+    color: var(--badge-text);
+    background: var(--badge-bg);
+    border: 1px solid var(--badge-border);
+  }
+  .nav-links {
+    display: flex;
+    align-items: center;
+    gap: 32px;
+  }
+  .nav-links a {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--muted);
+    transition: color 0.18s ease;
+  }
+  .nav-links a:hover { color: var(--text); }
+  .nav-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+  .nav-gh {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 999px;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border-strong);
+    transition: border-color 0.2s ease, background 0.2s ease;
+  }
+  .nav-gh:hover {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(var(--accent-rgb-2), 0.55);
+  }
+  .nav-dl {
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 16px;
+    border-radius: 999px;
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--text-on-accent, #101113);
+    background: var(--grad-btn);
+    box-shadow: 0 0 22px -4px var(--glow-primary);
+    transition: filter 0.2s ease, transform 0.2s ease;
+  }
+  .nav-dl:hover {
+    filter: brightness(1.1);
+    transform: translateY(-1px);
+  }
+
+  /* Hero */
+  .hero {
+    position: relative;
+    padding: 76px 24px 108px;
+    overflow: hidden;
+  }
+  .hero-inner {
+    max-width: 780px;
+    width: 100%;
+    margin: 0 auto 64px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+  }
+
+  .emblem-stage {
+    position: relative;
+    width: 210px;
+    height: 168px;
+    display: grid;
+    place-items: center;
+    margin-bottom: 24px;
+  }
+  .nebula-aura {
+    position: absolute;
+    width: 360px;
+    height: 260px;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at 32% 44%, rgba(var(--accent-rgb-1), 0.7) 0%, rgba(var(--accent-rgb-1), 0) 60%),
+      radial-gradient(circle at 70% 54%, rgba(var(--accent-rgb-2), 0.7) 0%, rgba(var(--accent-rgb-2), 0) 62%);
+    filter: blur(50px);
+    pointer-events: none;
+    animation: nebulaPulse 7s ease-in-out infinite alternate;
+  }
+  .nebula-core {
+    position: absolute;
+    width: 156px;
+    height: 156px;
+    border-radius: 50%;
+    background: conic-gradient(from 210deg, var(--accent-1), var(--accent-2), var(--accent-3), var(--accent-1));
+    opacity: 0.42;
+    filter: blur(26px);
+    pointer-events: none;
+  }
+  .icon-frame {
+    position: relative;
+    z-index: 2;
+    width: 120px;
+    height: 120px;
+    border-radius: 28px;
+    display: grid;
+    place-items: center;
+    background: linear-gradient(155deg, rgba(255, 255, 255, 0.11), rgba(10, 8, 18, 0.74));
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow:
+      0 24px 60px -12px var(--glow-primary),
+      0 12px 32px -10px var(--glow-secondary),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    animation: floatIcon 5.5s ease-in-out infinite;
+  }
+
+  @keyframes nebulaPulse {
+    0% { transform: scale(0.96) rotate(-3deg); opacity: 0.86; }
+    100% { transform: scale(1.06) rotate(4deg); opacity: 1; }
+  }
+  @keyframes floatIcon {
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-6px); }
+  }
+
+  .release-pill {
+    position: relative;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 15px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid var(--badge-border);
+    margin-bottom: 28px;
+    transition: border-color 0.2s ease, transform 0.2s ease;
+  }
+  .release-pill:hover {
+    border-color: var(--accent-1);
+    transform: translateY(-1px);
+  }
+  .pulse-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent-1);
+    box-shadow: 0 0 0 4px rgba(var(--accent-rgb-1), 0.22);
+  }
+  .release-pill .sep { color: var(--muted-dim); }
+  .release-pill .muted-txt { color: var(--muted); }
+
+  .hero-title {
+    margin: 0 0 22px;
+    font-family: var(--font-display);
+    font-size: clamp(2.25rem, 5.6vw, 4.35rem);
+    font-weight: 700;
+    line-height: 1.06;
+    letter-spacing: -0.036em;
+    color: var(--text);
+  }
+  .grad-word {
+    background: var(--grad-text);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .hero-sub {
+    margin: 0 0 38px;
+    max-width: 560px;
+    font-size: clamp(1.05rem, 1.55vw, 1.2rem);
+    line-height: 1.65;
+    color: var(--muted);
+  }
+
+  .hero-ctas {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+  }
+  .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    height: 48px;
+    padding: 0 26px;
+    border-radius: 999px;
+    font-size: 15px;
+    font-weight: 650;
+    color: var(--text-on-accent, #101113);
+    background: var(--grad-btn);
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.28) inset,
+      0 14px 34px -8px var(--glow-primary),
+      0 6px 24px -8px var(--glow-secondary);
+    transition: transform 0.2s ease, filter 0.2s ease;
+  }
+  .btn-primary:hover {
+    transform: translateY(-2px);
+    filter: brightness(1.09);
+  }
+  .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    height: 48px;
+    padding: 0 24px;
+    border-radius: 999px;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border-strong);
+    transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+  }
+  .btn-secondary:hover {
+    transform: translateY(-2px);
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(var(--accent-rgb-2), 0.55);
+  }
+
+  /* Product Showcase */
+  .showcase-wrap {
+    max-width: 920px;
+    width: 100%;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+  }
+  .showcase-controls {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    padding: 5px;
+    margin-bottom: 24px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .tab-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 16px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: color 0.18s ease, background 0.18s ease;
+  }
+  .tab-pill:hover { color: var(--text); }
+  .tab-pill.active {
+    color: #ffffff;
+    background: linear-gradient(135deg, rgba(var(--accent-rgb-1), 0.28), rgba(var(--accent-rgb-2), 0.28));
+    box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb-1), 0.45);
+  }
+  .tab-pill .dot { width: 7px; height: 7px; border-radius: 50%; }
+  .dot.d1 { background: var(--accent-1); }
+  .dot.d2 { background: var(--accent-2); }
+  .dot.d3 { background: var(--accent-3); }
+
+  .showcase-frame {
+    position: relative;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+  .frame-glow {
+    position: absolute;
+    inset: -28px -20px -32px;
+    border-radius: 32px;
+    background:
+      radial-gradient(60% 70% at 24% 28%, rgba(var(--accent-rgb-1), 0.3), transparent 70%),
+      radial-gradient(60% 70% at 78% 68%, rgba(var(--accent-rgb-2), 0.3), transparent 70%);
+    filter: blur(46px);
+    z-index: 0;
+    pointer-events: none;
+  }
+  .frame-border {
+    position: relative;
+    z-index: 1;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding: 1.5px;
+    border-radius: 16px;
+    background: var(--grad-border);
+    box-shadow: 0 40px 90px -24px rgba(0, 0, 0, 0.78);
+  }
+  .shot-panel {
+    display: none;
+    border-radius: 14.5px;
+    overflow: hidden;
+    max-width: 100%;
+  }
+  .shot-panel.active { display: block; }
+  .shot-panel :global(.dax-term),
+  .shot-panel :global(.dax-md) {
+    border: 0;
+    box-shadow: none;
+    max-width: 100%;
+  }
+  .shot-panel :global(.dax-term .body) {
+    min-height: 270px;
+    padding: 20px 22px 22px;
+    font-size: 13.5px;
+  }
+
+  @media (max-width: 960px) {
+    .nav-links { display: none; }
+  }
+  @media (max-width: 640px) {
+    .nav-inner { padding: 0 16px; height: 58px; }
+    .brand-ver, .nav-dl { display: none; }
+    .hero { padding: 56px 16px 76px; }
+    .hero-inner { margin-bottom: 48px; }
+    .emblem-stage { width: 170px; height: 144px; margin-bottom: 18px; }
+    .icon-frame { width: 100px; height: 100px; border-radius: 24px; }
+    .release-pill { font-size: 12px; padding: 5px 12px; }
+    .release-pill .muted-txt, .release-pill .sep { display: none; }
+    .hero-ctas { width: 100%; flex-direction: column; }
+    .btn-primary, .btn-secondary { width: 100%; justify-content: center; }
+    .showcase-controls { width: 100%; border-radius: 14px; }
+    .tab-pill { padding: 8px 12px; font-size: 12px; }
+    .shot-panel :global(.dax-term .body) {
+      padding: 14px 12px 16px;
+      font-size: 11.5px;
+      min-height: 230px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .nebula-aura, .icon-frame { animation: none; }
+    .btn-primary, .btn-secondary, .nav-dl, .release-pill { transition: none; }
+  }
+</style>

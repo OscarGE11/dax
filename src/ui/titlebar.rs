@@ -268,25 +268,25 @@ pub fn paint_gear_icon(painter: &Painter, center: Pos2, radius: f32, color: Colo
     );
 }
 
-/// Paint the mini daX brand mark (`18x18` rounded dark badge with blue offset shadow & `>_` + `daX`).
+/// Paint the mini daX brand mark (`18x18` rounded dark badge with coral offset shadow & `>_` + `daX`).
 fn paint_brand_badge(painter: &Painter, bar_rect: Rect) {
-    let accent_blue = color32(theme::DAX_ACCENT_BLUE);
-    let badge_dark = Color32::from_rgb(0x13, 0x1A, 0x26);
+    let accent = color32(theme::DAX_ACCENT_BLUE);
+    let badge_dark = color32(theme::BG_MAIN);
     let icon_center = pos2(bar_rect.left() + 21.0, bar_rect.center().y);
 
-    // Offset electric-blue shadow layer (1.5px bottom-right)
+    // Offset coral shadow layer (1.5px bottom-right)
     let shadow_rect = Rect::from_center_size(
         pos2(icon_center.x + 1.5, icon_center.y + 1.5),
         vec2(18.0, 18.0),
     );
-    painter.rect_filled(shadow_rect, CornerRadius::same(4), accent_blue);
+    painter.rect_filled(shadow_rect, CornerRadius::same(4), accent);
 
-    // Dark navy foreground rounded square
+    // Dark graphite foreground rounded square
     let badge_rect = Rect::from_center_size(icon_center, vec2(18.0, 18.0));
     painter.rect_filled(badge_rect, CornerRadius::same(4), badge_dark);
 
     // Crisp `>_` glyph inside the 18x18 icon
-    let s = Stroke::new(1.5_f32, accent_blue);
+    let s = Stroke::new(1.5_f32, accent);
     painter.line_segment(
         [pos2(icon_center.x - 4.6, icon_center.y - 3.2), pos2(icon_center.x - 1.0, icon_center.y)],
         s,
@@ -297,19 +297,19 @@ fn paint_brand_badge(painter: &Painter, bar_rect: Rect) {
     );
     painter.line_segment(
         [pos2(icon_center.x + 0.6, icon_center.y + 3.2), pos2(icon_center.x + 4.8, icon_center.y + 3.2)],
-        Stroke::new(1.6_f32, accent_blue),
+        Stroke::new(1.6_f32, accent),
     );
 
-    // `da` (white) + `X` (electric blue) wordmark
+    // `da` (zinc white) + `X` (coral accent) wordmark
     let word_font = FontId::new(14.5, FontFamily::Proportional);
-    let da_galley = painter.layout_no_wrap("da".to_owned(), word_font.clone(), Color32::WHITE);
-    let x_galley = painter.layout_no_wrap("X".to_owned(), word_font, accent_blue);
+    let da_galley = painter.layout_no_wrap("da".to_owned(), word_font.clone(), color32(theme::FG_DEFAULT));
+    let x_galley = painter.layout_no_wrap("X".to_owned(), word_font, accent);
     let word_x = badge_rect.right() + 7.5;
     let da_y = bar_rect.center().y - da_galley.size().y * 0.5;
     let x_y = bar_rect.center().y - x_galley.size().y * 0.5;
     let da_w = da_galley.size().x;
     painter.galley(pos2(word_x, da_y), da_galley, Color32::WHITE);
-    painter.galley(pos2(word_x + da_w, x_y), x_galley, accent_blue);
+    painter.galley(pos2(word_x + da_w, x_y), x_galley, accent);
 
     // Subtle vertical divider separating brand mark from tabs
     let div_x = bar_rect.left() + 74.0;

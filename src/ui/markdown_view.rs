@@ -963,7 +963,7 @@ fn toolbar_pill_button(
     let bg = if disabled {
         Color32::TRANSPARENT
     } else if active {
-        Color32::from_rgba_unmultiplied(0x0A, 0x78, 0xFF, 44)
+        Color32::from_rgba_unmultiplied(0xFF, 0x78, 0x49, 44)
     } else if resp.hovered() {
         color32(theme::BG_TAB_HOVER)
     } else {
@@ -972,14 +972,14 @@ fn toolbar_pill_button(
     let border = if active && !disabled {
         color32(theme::DAX_ACCENT_BLUE)
     } else if disabled {
-        Color32::from_rgba_unmultiplied(0x25, 0x2A, 0x38, 120)
+        Color32::from_rgba_unmultiplied(0x34, 0x37, 0x3D, 120)
     } else {
         color32(theme::BORDER_SUBTLE)
     };
     let fg = if disabled {
-        Color32::from_rgb(0x4E, 0x55, 0x67)
+        Color32::from_rgb(0x5A, 0x5E, 0x66)
     } else if active {
-        Color32::from_rgb(0x9E, 0xCA, 0xFF)
+        Color32::from_rgb(0xFF, 0xB4, 0x99)
     } else if resp.hovered() {
         Color32::WHITE
     } else {
@@ -1046,7 +1046,7 @@ fn render_raw_view(
                     0.0,
                     TextFormat {
                         font_id: font_mono(mono_size * 0.9),
-                        color: Color32::from_rgb(0x4E, 0x56, 0x6A),
+                        color: Color32::from_rgb(0x5E, 0x62, 0x6B),
                         ..Default::default()
                     },
                 );
@@ -1139,7 +1139,7 @@ fn render_block(
                     Stroke::new(
                         1.0_f32,
                         if *level == 1 {
-                            Color32::from_rgb(0x2D, 0x33, 0x45)
+                            Color32::from_rgb(0x34, 0x37, 0x3D)
                         } else {
                             color32(theme::BORDER_SUBTLE)
                         },
@@ -1194,7 +1194,7 @@ fn render_block(
                             sw: 0,
                             se: 0,
                         },
-                        Color32::from_rgb(0x18, 0x1C, 0x28),
+                        Color32::from_rgb(0x1E, 0x20, 0x25),
                     );
                     hp.line_segment(
                         [
@@ -1327,7 +1327,7 @@ fn render_block(
         Block::BlockQuote(children) => {
             let inner_w = (col_w - 28.0).max(160.0);
             let frame_resp = Frame::NONE
-                .fill(Color32::from_rgb(0x14, 0x18, 0x24))
+                .fill(Color32::from_rgb(0x16, 0x18, 0x1C))
                 .corner_radius(CornerRadius {
                     nw: 2,
                     ne: 7,
@@ -1780,7 +1780,7 @@ fn inline_text_format(style: InlineStyle) -> TextFormat {
         fmt.strikethrough = Stroke::new(1.1_f32, style.color);
     }
     if style.is_link {
-        fmt.underline = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0x61, 0xAF, 0xEF, 140));
+        fmt.underline = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0xFF, 0x78, 0x49, 150));
     }
     fmt
 }
@@ -1821,7 +1821,7 @@ fn append_with_search_highlight(
         let mut hit_fmt = base_fmt.clone();
         hit_fmt.background = hl_bg;
         if is_active_hit {
-            hit_fmt.color = Color32::from_rgb(0x10, 0x12, 0x1A);
+            hit_fmt.color = Color32::from_rgb(0x10, 0x11, 0x13);
         }
         job.append(&text[start..end], 0.0, hit_fmt);
         cursor = end;
@@ -1850,7 +1850,7 @@ pub fn paint_drop_overlay(
             p.rect_filled(
                 rect,
                 CornerRadius::same(corner_radius),
-                Color32::from_rgba_unmultiplied(10, 14, 24, 190),
+                Color32::from_rgba_unmultiplied(16, 17, 19, 195),
             );
             let card = Rect::from_center_size(rect.center(), vec2(380.0, 128.0));
             p.rect_filled(card, CornerRadius::same(12), color32(theme::BG_TITLEBAR));

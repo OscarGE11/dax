@@ -1,0 +1,189 @@
+---
+/**
+ * Faithful HTML/CSS mockup of the daX window, using the real theme colors from
+ * src/types.rs (BG_MAIN, pills, ANSI One Dark palette).
+ *
+ * Props:
+ *  - os:      'mac' | 'win'           window controls style
+ *  - preset:  'git' | 'build' | 'shells' | 'error'   terminal content
+ *  - tabs:    tab labels (first one is active)
+ *  - typing:  animate a blinking cursor on the last prompt
+ *  - class:   extra classes for the outer frame
+ */
+interface Props {
+  os?: 'mac' | 'win';
+  preset?: 'git' | 'build' | 'shells' | 'error';
+  tabs?: string[];
+  class?: string;
+  compact?: boolean;
+}
+const {
+  os = 'mac',
+  preset = 'git',
+  tabs = os === 'mac' ? ['zsh', 'README.md', 'fish'] : ['Git Bash', 'PowerShell'],
+  class: className = '',
+  compact = false,
+} = Astro.props;
+
+type Line =
+  | { kind: 'prompt'; cwd: string; branch?: string; ok?: boolean; cmd: string; cursor?: boolean }
+  | { kind: 'out'; html: string };
+
+const presets: Record<string, Line[]> = {
+  git: [
+    { kind: 'prompt', cwd: '~/code/dax', branch: 'main', cmd: 'git status -sb' },
+    { kind: 'out', html: '<span class="c-green">## main...origin/main</span>' },
+    { kind: 'out', html: ' <span class="c-red">M</span> src/ui/pills.rs' },
+    { kind: 'out', html: ' <span class="c-green">A</span> src/ui/markdown_view.rs' },
+    { kind: 'prompt', cwd: '~/code/dax', branch: 'main', cmd: 'cargo run --release' },
+    { kind: 'out', html: '<span class="c-green b">   Compiling</span> dax v0.5.0' },
+    { kind: 'out', html: '<span class="c-green b">    Finished</span> release in 9.81s' },
+    { kind: 'out', html: '<span class="c-green b">     Running</span> <span class="c-muted">target/release/dax</span>' },
+    { kind: 'prompt', cwd: '~/code/dax', branch: 'main', cmd: '', cursor: true },
+  ],
+  build: [
+    { kind: 'prompt', cwd: '~', cmd: 'git clone https://github.com/OscarGE11/dax' },
+    { kind: 'out', html: '<span class="c-muted">Cloning into \'dax\'... done.</span>' },
+    { kind: 'prompt', cwd: '~/dax', branch: 'main', cmd: 'cargo build --release --locked' },
+    { kind: 'out', html: '<span class="c-green b">    Finished</span> `release` profile [optimized]' },
+    { kind: 'prompt', cwd: '~/dax', branch: 'main', cmd: 'dax README.md', cursor: true },
+  ],
+  shells: [
+    { kind: 'prompt', cwd: '~', cmd: 'echo $SHELL' },
+    { kind: 'out', html: '/bin/zsh' },
+    { kind: 'prompt', cwd: '~/notes', cmd: 'ls' },
+    { kind: 'out', html: '<span class="c-blue b">drafts</span>  <span class="c-blue b">img</span>  ideas.md  roadmap.md  todo.md' },
+    { kind: 'prompt', cwd: '~/notes', cmd: 'dax roadmap.md', cursor: true },
+  ],
+  error: [
+    { kind: 'prompt', cwd: '~/api', branch: 'feat/auth', cmd: 'npm test' },
+    { kind: 'out', html: '<span class="c-red b">FAIL</span> src/auth.test.ts' },
+    { kind: 'out', html: '<span class="c-muted">  ✕ refreshes expired tokens (12 ms)</span>' },
+    { kind: 'prompt', cwd: '~/api', branch: 'feat/auth', ok: false, cmd: 'npm test -- --watch', cursor: true },
+  ],
+};
+
+const lines = presets[preset] ?? presets.git;
+---
+
+<div class:list={['dax-term', `os-${os}`, { compact }, className]} aria-label="daX terminal window">
+  <div class="titlebar">
+    {os === 'mac' && (
+      <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+    )}
+    <div class="tabs">
+      {tabs.map((t, i) => (
+        <div class:list={['tab', { active: i === 0 }]}>
+          <span class:list={['tab-ico', t.endsWith('.md') ? 'md' : 'sh']}>{t.endsWith('.md') ? 'M↓' : '>_'}</span>
+          <span class="tab-label">{t}</span>
+          <span class="tab-x">×</span>
+        </div>
+      ))}
+      <span class="tb-btn" title="New tab">+</span>
+      <span class="tb-btn chev" title="Shell profiles">⌄</span>
+    </div>
+    <span class="tb-btn gear" title="Settings">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+    </span>
+    {os === 'win' && (
+      <div class="winctl" aria-hidden="true"><span>—</span><span>▢</span><span class="x">✕</span></div>
+    )}
+  </div>
+  <div class="body">
+    {lines.map((l) =>
+      l.kind === 'prompt' ? (
+        <div class="row">
+          <span class="pill cwd">
+            <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            {l.cwd}
+          </span>
+          <span class:list={['chevron', { err: l.ok === false }]}>›</span>
+          {l.branch && (
+            <span class="pill git">
+              <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 7v10M18 10c0 4-6 3-12 7"/></svg>
+              {l.branch}
+            </span>
+          )}
+          <span class="cmd">{l.cmd}</span>
+          {l.cursor && <span class="cursor"></span>}
+        </div>
+      ) : (
+        <div class="row out" set:html={l.html} />
+      ),
+    )}
+  </div>
+</div>
+
+<style>
+  .dax-term {
+    --bg: #101113;
+    --bar: #191b1f;
+    --tab: #23262c;
+    --border: #34373d;
+    --fg: #f4f4f5;
+    --muted: #a1a1aa;
+    background: var(--bg);
+    color: var(--fg);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+    font-family: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    line-height: 1.7;
+    text-align: left;
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.02) inset,
+      0 30px 80px -20px rgba(0, 0, 0, 0.6);
+  }
+  .titlebar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--bar);
+    height: 38px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--border);
+    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+    font-size: 12px;
+  }
+  .lights { display: flex; gap: 7px; padding-right: 4px; }
+  .lights i { width: 11px; height: 11px; border-radius: 50%; background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; }
+  .lights i:nth-child(3) { background: #28c840; }
+  .tabs { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; overflow: hidden; }
+  .tab {
+    display: flex; align-items: center; gap: 7px;
+    height: 26px; padding: 0 10px; border-radius: 7px;
+    color: var(--muted); white-space: nowrap;
+  }
+  .tab.active { background: var(--tab); color: var(--fg); }
+  .tab-ico { font-family: ui-monospace, monospace; font-size: 9px; font-weight: 700; padding: 1px 3px; border-radius: 3px; color: #101113; background: #ff7849; }
+  .tab-ico.md { background: #737780; color: #f4f4f5; }
+  .tab-x { opacity: 0.4; font-size: 13px; }
+  .tb-btn { color: var(--muted); width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; font-size: 15px; }
+  .tb-btn.chev { font-size: 12px; }
+  .winctl { display: flex; gap: 16px; color: var(--muted); padding: 0 4px; font-size: 11px; }
+  .body { padding: 16px 18px 20px; min-height: 220px; }
+  .compact .body { min-height: 0; padding: 12px 14px 14px; }
+  .row { display: flex; align-items: center; gap: 7px; white-space: pre; min-height: 22px; overflow: hidden; }
+  .row.out { display: block; color: var(--fg); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    height: 20px; padding: 0 9px; border-radius: 999px;
+    color: #f4f6fa; font-size: 12px; line-height: 1;
+  }
+  .pill.cwd { background: #ff7849; color: #101113; font-weight: 600; }
+  .pill.git { background: #237a63; color: #f4f4f5; }
+  .chevron { color: #737780; font-weight: 700; font-size: 15px; }
+  .chevron.err { color: #e06c75; }
+  .cmd { color: var(--fg); padding-left: 3px; }
+  .cursor { display: inline-block; width: 8px; height: 16px; background: #f2f4f8; animation: blink 1.1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .row :global(.c-green) { color: #98c379; }
+  .row :global(.c-red) { color: #e06c75; }
+  .row :global(.c-blue) { color: #61afef; }
+  .row :global(.c-yellow) { color: #e5c07b; }
+  .row :global(.c-muted) { color: #8b93a7; }
+  .row :global(.b) { font-weight: 700; }
+  @media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
+</style>

@@ -1,0 +1,310 @@
+---
+import { dax, downloads } from '../../data/dax';
+import DaxLogo from './DaxLogo.astro';
+const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
+---
+
+<section id="download" class="section">
+  <div class="container">
+    <div class="section-head">
+      <h2 class="section-title">
+        Install daX in <span class="grad-inline">seconds</span>
+      </h2>
+      <p class="section-sub">
+        v{dax.version} installers on GitHub Releases with <code class="inline-code">SHA256SUMS</code>. No admin rights required.
+      </p>
+    </div>
+
+    <div class="dl-grid">
+      {downloads.map((d, idx) => (
+        <article class:list={['dl-card', idx === 0 ? 'mac' : 'win']}>
+          <div class="dl-top">
+            <div class="dl-os-badge">
+              {idx === 0 ? (
+                <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true">
+                  <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.7-.115 1.85-1 2.96 1.07.08 2.15-.52 2.82-1.33Z"/>
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true">
+                  <path d="M3 4.5 11.2 3.3v8.1H3V4.5Zm9.4-1.4L21 2v9.4h-8.6V3.1ZM3 12.6h8.2v8.1L3 19.5v-6.9Zm9.4 0H21V22l-8.6-1.2v-8.2Z"/>
+                </svg>
+              )}
+            </div>
+            <div>
+              <h3>{d.os}</h3>
+              <span class="arch-tag">{d.arch}</span>
+            </div>
+          </div>
+
+          <p class="dl-note">{d.note}</p>
+
+          <a href={dax.releases} target="_blank" rel="noopener noreferrer" class="dl-btn">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 19h16" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>Download for {d.os}</span>
+          </a>
+        </article>
+      ))}
+    </div>
+
+    <div class="source-strip">
+      <span class="src-label">Build from source</span>
+      <code class="cmd-text">{fullBuildCmd}</code>
+      <button type="button" class="copy-btn" data-copy={fullBuildCmd} aria-label="Copy build command">
+        <span>Copy</span>
+      </button>
+    </div>
+  </div>
+</section>
+
+<footer class="footer" role="contentinfo">
+  <div class="footer-inner">
+    <a href="#top" class="foot-logo">
+      <DaxLogo size={24} />
+      <span>{dax.name}</span>
+      <span class="foot-meta">v{dax.version} · 100% Safe Rust</span>
+    </a>
+
+    <nav class="foot-links" aria-label="Footer">
+      <a href={dax.repo} target="_blank" rel="noopener noreferrer">GitHub</a>
+      <a href={dax.releases} target="_blank" rel="noopener noreferrer">Releases</a>
+      <a href={dax.issues} target="_blank" rel="noopener noreferrer">Issues</a>
+    </nav>
+  </div>
+</footer>
+
+<style>
+  .section {
+    padding: 108px 24px 116px;
+    position: relative;
+  }
+  .container {
+    max-width: 960px;
+    margin: 0 auto;
+  }
+  .section-head {
+    max-width: 580px;
+    margin: 0 auto 52px;
+    text-align: center;
+  }
+  .section-title {
+    margin: 0 0 14px;
+    font-family: var(--font-display);
+    font-size: clamp(1.95rem, 3.6vw, 2.85rem);
+    font-weight: 700;
+    line-height: 1.13;
+    letter-spacing: -0.03em;
+    color: var(--text);
+  }
+  .grad-inline {
+    background: var(--grad-text);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .section-sub {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--muted);
+  }
+  .inline-code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    padding: 2px 7px;
+    border-radius: 6px;
+    color: var(--code-text);
+    background: var(--badge-bg);
+    border: 1px solid var(--badge-border);
+  }
+
+  .dl-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    margin-bottom: 24px;
+  }
+  .dl-card {
+    padding: 28px;
+    border-radius: 20px;
+    min-width: 0;
+    background: var(--surface-card);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    transition: border-color 0.22s ease, transform 0.22s ease, box-shadow 0.22s ease;
+  }
+  .dl-card:hover {
+    transform: translateY(-2px);
+    border-color: rgba(var(--accent-rgb-1), 0.5);
+    box-shadow: 0 24px 50px -24px var(--glow-primary);
+  }
+  .dl-card.win:hover {
+    border-color: rgba(var(--accent-rgb-2), 0.52);
+    box-shadow: 0 24px 50px -24px var(--glow-secondary);
+  }
+  .dl-top {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .dl-os-badge {
+    width: 46px;
+    height: 46px;
+    border-radius: 13px;
+    display: grid;
+    place-items: center;
+    color: var(--tile-icon, #ff7849);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .dl-card.win .dl-os-badge {
+    color: var(--tile-icon, #ff7849);
+    background: var(--surface-2);
+  }
+  .dl-card h3 {
+    margin: 0 0 2px;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .arch-tag {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--accent-3);
+  }
+  .dl-card.win .arch-tag { color: var(--badge-text); }
+  .dl-note {
+    margin: 0;
+    font-size: 14px;
+    color: var(--muted);
+    flex: 1;
+  }
+  .dl-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    height: 44px;
+    padding: 0 20px;
+    border-radius: 999px;
+    font-size: 14.5px;
+    font-weight: 650;
+    color: var(--text-on-accent, #101113);
+    background: var(--grad-btn);
+    box-shadow: 0 10px 28px -10px var(--glow-primary);
+    transition: filter 0.18s ease, transform 0.18s ease;
+  }
+  .dl-btn:hover {
+    filter: brightness(1.1);
+    transform: translateY(-1px);
+  }
+
+  .source-strip {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 16px 14px 20px;
+    border-radius: 16px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    min-width: 0;
+  }
+  .src-label {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent-3);
+  }
+  .cmd-text {
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text);
+    opacity: 0.86;
+    scrollbar-width: none;
+  }
+  .copy-btn {
+    flex-shrink: 0;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 9px;
+    border: 1px solid var(--border-strong);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.18s ease, border-color 0.18s ease;
+  }
+  .copy-btn:hover {
+    background: rgba(var(--accent-rgb-1), 0.2);
+    border-color: rgba(var(--accent-rgb-1), 0.55);
+  }
+  .copy-btn.copied {
+    background: rgba(35, 122, 99, 0.35);
+    border-color: rgba(45, 212, 191, 0.55);
+    color: #ccfbf1;
+  }
+
+  .footer {
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 32px 24px;
+  }
+  .footer-inner {
+    max-width: var(--max-w);
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    flex-wrap: wrap;
+  }
+  .foot-logo {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .foot-meta {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--muted-dim);
+    margin-left: 4px;
+  }
+  .foot-links {
+    display: flex;
+    gap: 24px;
+  }
+  .foot-links a {
+    font-size: 13.5px;
+    color: var(--muted);
+    transition: color 0.18s ease;
+  }
+  .foot-links a:hover { color: var(--text); }
+
+  @media (max-width: 720px) {
+    .dl-grid { grid-template-columns: minmax(0, 1fr); }
+    .source-strip { flex-wrap: wrap; }
+    .src-label { width: 100%; }
+  }
+  @media (max-width: 640px) {
+    .section { padding: 76px 16px 84px; }
+    .dl-card { padding: 22px; }
+    .cmd-text { font-size: 11.5px; }
+    .footer { padding: 28px 16px; }
+  }
+</style>

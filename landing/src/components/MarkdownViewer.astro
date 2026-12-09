@@ -1,0 +1,84 @@
+---
+/** HTML/CSS mockup of daX's built-in Markdown viewer (outline sidebar + editorial preview). */
+interface Props { class?: string; showOutline?: boolean }
+const { class: className = '', showOutline = true } = Astro.props;
+---
+
+<div class:list={['dax-md', className]} aria-label="daX Markdown viewer">
+  <div class="bar">
+    <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="tab active"><span class="ico">M↓</span>README.md</div>
+    <div class="tab"><span class="ico sh">&gt;_</span>zsh</div>
+    <div class="spacer"></div>
+    <span class="chip">Raw</span>
+    <span class="chip">⌕ Find</span>
+    <span class="chip accent">&gt;_ Term</span>
+  </div>
+  <div class="main">
+    {showOutline && (
+      <aside class="outline">
+        <p class="o-title">OUTLINE</p>
+        <a class="on">daX</a>
+        <a class="l2">Security Design</a>
+        <a class="l2">Download &amp; Install</a>
+        <a class="l3">macOS</a>
+        <a class="l3">Windows</a>
+        <a class="l2">Build from Source</a>
+      </aside>
+    )}
+    <article class="doc">
+      <h1>daX — Fast Native Rust Terminal</h1>
+      <p><strong>daX</strong> (<em>dash + X</em>) is a lightweight, blazing-fast native terminal with a built-in Powerline prompt.</p>
+      <ul class="tasks">
+        <li><span class="cb on">✓</span> GPU-rendered prompt pills</li>
+        <li><span class="cb on">✓</span> Markdown viewer with outline</li>
+        <li><span class="cb"></span> Your next feature</li>
+      </ul>
+      <div class="code">
+        <div class="code-bar"><span>bash</span><span class="copy">Copy</span></div>
+        <pre><span class="k">cargo</span> build <span class="f">--release</span> <span class="f">--locked</span></pre>
+      </div>
+      <blockquote>Zero network access. Zero telemetry.</blockquote>
+    </article>
+  </div>
+</div>
+
+<style>
+  .dax-md {
+    background: #101113; color: #f4f4f5; border: 1px solid #34373d; border-radius: 14px; overflow: hidden;
+    font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 13px; text-align: left;
+    box-shadow: 0 30px 80px -20px rgba(0,0,0,.6);
+  }
+  .bar { display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 10px; background: #191b1f; border-bottom: 1px solid #34373d; font-size: 12px; }
+  .lights { display: flex; gap: 7px; padding-right: 6px; }
+  .lights i { width: 11px; height: 11px; border-radius: 50%; background: #ff5f57; }
+  .lights i:nth-child(2) { background: #febc2e; }
+  .lights i:nth-child(3) { background: #28c840; }
+  .tab { display: flex; gap: 7px; align-items: center; height: 26px; padding: 0 10px; border-radius: 7px; color: #a1a1aa; }
+  .tab.active { background: #23262c; color: #f4f4f5; }
+  .ico { font: 700 9px ui-monospace, monospace; padding: 1px 3px; border-radius: 3px; background: #737780; color: #f4f4f5; }
+  .ico.sh { background: #ff7849; color: #101113; }
+  .spacer { flex: 1; }
+  .chip { padding: 3px 8px; border-radius: 6px; background: #23262c; color: #a1a1aa; font-size: 11px; }
+  .chip.accent { background: #ff7849; color: #101113; font-weight: 600; }
+  .main { display: flex; min-height: 300px; }
+  .outline { width: 170px; flex-shrink: 0; border-right: 1px solid #34373d; padding: 16px 12px; background: #141619; display: flex; flex-direction: column; gap: 4px; }
+  .o-title { font-size: 10px; letter-spacing: .12em; color: #737780; margin: 0 0 6px; }
+  .outline a { color: #a1a1aa; font-size: 12px; padding: 3px 6px; border-radius: 5px; }
+  .outline a.on { color: #ff7849; background: #1e2025; }
+  .outline .l2 { padding-left: 14px; }
+  .outline .l3 { padding-left: 24px; font-size: 11px; }
+  .doc { padding: 22px 28px; flex: 1; min-width: 0; }
+  .doc h1 { font-size: 21px; margin: 0 0 10px; color: #f4f4f5; letter-spacing: -.01em; border-bottom: 1px solid #34373d; padding-bottom: 10px; }
+  .doc p { color: #d4d4d8; line-height: 1.6; margin: 0 0 12px; }
+  .tasks { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 6px; color: #d4d4d8; }
+  .cb { display: inline-grid; place-items: center; width: 14px; height: 14px; border: 1px solid #737780; border-radius: 4px; font-size: 9px; margin-right: 6px; vertical-align: -2px; }
+  .cb.on { background: #237a63; border-color: #237a63; color: #fff; }
+  .code { background: #16181c; border: 1px solid #34373d; border-radius: 8px; overflow: hidden; margin-bottom: 14px; }
+  .code-bar { display: flex; justify-content: space-between; padding: 5px 10px; font-size: 10px; color: #737780; border-bottom: 1px solid #23262c; }
+  .copy { color: #a1a1aa; }
+  .code pre { margin: 0; padding: 10px 12px; font: 12px ui-monospace, Menlo, Consolas, monospace; color: #d4d4d8; }
+  .k { color: #ff7849; } .f { color: #e5c07b; }
+  blockquote { margin: 0; border-left: 3px solid #ff7849; padding: 4px 12px; color: #d4d4d8; background: #191b1f; border-radius: 0 6px 6px 0; }
+  @media (max-width: 640px) { .outline { display: none; } }
+</style>
