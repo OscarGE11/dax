@@ -122,12 +122,22 @@ impl IpcListener {
                         last_beat = Instant::now();
                     }
 
-                    let batch = drain_requests(&dir_bg);
+                    let (batch, req_files) = read_requests(&dir_bg);
+                    let mut disconnected = false;
                     if !batch.is_empty() {
                         if tx.send(batch).is_err() {
-                            break;
+                            disconnected = true;
+                        } else {
+                            on_message();
                         }
-                        on_message();
+                    }
+                    // Removing `.req` acts as the acknowledgment to the secondary process,
+                    // so only delete after queuing `batch` and notifying the listener.
+                    for req_path in req_files {
+                        let _ = fs::remove_file(&req_path);
+                    }
+                    if disconnected {
+                        break;
                     }
 
                     thread::sleep(POLL_INTERVAL);
@@ -279,9 +289,9 @@ fn read_heartbeat(path: &Path) -> Option<(u32, u128)> {
     Some((pid?, ts?))
 }
 
-fn drain_requests(ipc_dir: &Path) -> Vec<PathBuf> {
+fn read_requests(ipc_dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(ipc_dir) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let mut req_files: Vec<PathBuf> = entries
         .flatten()
@@ -295,12 +305,12 @@ fn drain_requests(ipc_dir: &Path) -> Vec<PathBuf> {
     req_files.sort();
 
     let mut out = Vec::new();
-    for req_path in req_files {
-        let ok_size = fs::symlink_metadata(&req_path)
+    for req_path in &req_files {
+        let ok_size = fs::symlink_metadata(req_path)
             .map(|m| !m.file_type().is_symlink() && m.is_file() && m.len() <= MAX_REQ_BYTES)
             .unwrap_or(false);
         if ok_size {
-            if let Ok(content) = fs::read_to_string(&req_path) {
+            if let Ok(content) = fs::read_to_string(req_path) {
                 for line in content.lines() {
                     let trimmed = line.trim();
                     if !trimmed.is_empty() {
@@ -309,7 +319,14 @@ fn drain_requests(ipc_dir: &Path) -> Vec<PathBuf> {
                 }
             }
         }
-        // Removing `.req` acts as the acknowledgment to the secondary process
+    }
+    (out, req_files)
+}
+
+#[cfg(test)]
+fn drain_requests(ipc_dir: &Path) -> Vec<PathBuf> {
+    let (out, req_files) = read_requests(ipc_dir);
+    for req_path in req_files {
         let _ = fs::remove_file(&req_path);
     }
     out
