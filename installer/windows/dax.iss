@@ -1,7 +1,7 @@
 ; Inno Setup 6 per-user installer for daX (no admin privileges required).
 
 #ifndef AppVersion
-  #define AppVersion "0.4.1"
+  #define AppVersion "0.4.2"
 #endif
 
 [Setup]

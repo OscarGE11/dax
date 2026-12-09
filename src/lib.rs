@@ -1,5 +1,6 @@
 pub mod config;
 pub mod ipc;
+pub mod macos_open;
 pub mod markdown;
 pub mod pty;
 pub mod shell;

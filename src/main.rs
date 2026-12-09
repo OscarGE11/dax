@@ -35,6 +35,10 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
+    // On macOS, register our `application:openURLs:` delegate hook before starting the
+    // event loop so Finder double-click / "Open With -> daX" delivers `.md` files cleanly.
+    dax::macos_open::install_open_files_hook();
+
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("daX")
         .with_decorations(false)

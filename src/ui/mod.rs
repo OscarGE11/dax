@@ -21,6 +21,7 @@ use eframe::egui::{
 
 use crate::config::{AppConfig, config_file_path};
 use crate::ipc::IpcListener;
+use crate::macos_open;
 use crate::markdown::{is_markdown_path, resolve_safe_local_path};
 use crate::pty::PtySession;
 use crate::shell::{discover_profiles, resolve_default_profile};
@@ -142,10 +143,12 @@ pub struct DaxApp {
 impl DaxApp {
     /// Initialize fonts, dark theme visuals, discovered shell profiles, single-instance IPC,
     /// and either the requested Markdown file tab(s) or the initial default terminal tab.
-    pub fn new(cc: &eframe::CreationContext<'_>, initial_files: Vec<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, mut initial_files: Vec<PathBuf>) -> Self {
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
         configure_fonts(&cc.egui_ctx);
         configure_visuals(&cc.egui_ctx);
+        macos_open::set_repaint_context(cc.egui_ctx.clone());
+        initial_files.extend(macos_open::drain_opened_files());
 
         let config = AppConfig::load();
         let config_path = config_file_path();
@@ -329,7 +332,17 @@ impl DaxApp {
     }
 
     fn poll_ipc_and_picker(&mut self, ctx: &egui::Context) {
-        // 1. Drain files forwarded by secondary daX launches (single-instance double-click / CLI)
+        // 1. Drain files delivered by macOS Finder (`application:openURLs:`)
+        let macos_incoming = macos_open::drain_opened_files();
+        if !macos_incoming.is_empty() {
+            for path in macos_incoming {
+                self.open_markdown_tab(ctx, &path);
+            }
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+
+        // 2. Drain files forwarded by secondary daX launches (single-instance double-click / CLI)
         if let Some(ipc) = &self.ipc {
             let incoming = ipc.try_recv_paths();
             if !incoming.is_empty() {
