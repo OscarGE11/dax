@@ -10,6 +10,8 @@
  *  - typing:  animate a blinking cursor on the last prompt
  *  - class:   extra classes for the outer frame
  */
+import { dax } from '../data/dax';
+
 interface Props {
   os?: 'mac' | 'win';
   preset?: 'git' | 'build' | 'shells' | 'error';
@@ -36,7 +38,7 @@ const presets: Record<string, Line[]> = {
     { kind: 'out', html: ' <span class="c-red">M</span> src/ui/pills.rs' },
     { kind: 'out', html: ' <span class="c-green">A</span> src/ui/markdown_view.rs' },
     { kind: 'prompt', cwd: '~/code/dax', branch: 'main', cmd: 'cargo run --release' },
-    { kind: 'out', html: '<span class="c-green b">   Compiling</span> dax v0.5.0' },
+    { kind: 'out', html: `<span class="c-green b">   Compiling</span> dax <span data-dax-version>v${dax.version}</span>` },
     { kind: 'out', html: '<span class="c-green b">    Finished</span> release in 9.81s' },
     { kind: 'out', html: '<span class="c-green b">     Running</span> <span class="c-muted">target/release/dax</span>' },
     { kind: 'prompt', cwd: '~/code/dax', branch: 'main', cmd: '', cursor: true },
