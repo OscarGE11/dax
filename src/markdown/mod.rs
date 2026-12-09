@@ -11,7 +11,7 @@ use std::time::SystemTime;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-use crate::markdown::highlight::{HighlightSpan, highlight_code};
+use crate::markdown::highlight::{highlight_code, HighlightSpan};
 use crate::shell::is_safe_local_disk_path;
 
 /// Maximum Markdown source file size accepted by the viewer (10 MiB).
@@ -164,7 +164,10 @@ pub fn resolve_safe_local_path(raw: &Path) -> Result<PathBuf, String> {
     };
 
     if !is_safe_local_disk_path(&abs) {
-        return Err(format!("Path '{}' is not a safe local disk path.", abs.display()));
+        return Err(format!(
+            "Path '{}' is not a safe local disk path.",
+            abs.display()
+        ));
     }
 
     // Canonicalize when possible, normalizing Windows `\\?\C:\...` verbatim prefix back to `C:\...`
@@ -251,12 +254,24 @@ pub fn classify_image_source(base_file: &Path, raw_url: &str) -> ImageSource {
     }
 
     let cleaned = percent_decode_path(trimmed.split(['?', '#']).next().unwrap_or(trimmed));
-    let candidate = if Path::new(&cleaned).is_absolute() {
-        PathBuf::from(&cleaned)
-    } else if let Some(parent) = base_file.parent() {
-        parent.join(&cleaned)
+    let cleaned_path = Path::new(&cleaned);
+    let has_windows_drive_prefix = cleaned
+        .as_bytes()
+        .get(..2)
+        .is_some_and(|b| b[0].is_ascii_alphabetic() && b[1] == b':');
+    if cleaned_path.is_absolute()
+        || cleaned_path.has_root()
+        || cleaned.starts_with('/')
+        || cleaned.starts_with('\\')
+        || has_windows_drive_prefix
+    {
+        return ImageSource::Invalid(trimmed.to_owned());
+    }
+
+    let candidate = if let Some(parent) = base_file.parent() {
+        parent.join(cleaned_path)
     } else {
-        PathBuf::from(&cleaned)
+        PathBuf::from(cleaned_path)
     };
 
     match resolve_safe_local_path(&candidate) {
@@ -1024,6 +1039,56 @@ fn demo() {}
             classify_image_source(&base, r"\\attacker\share\pic.png"),
             ImageSource::Invalid(_)
         ));
+    }
+
+    #[test]
+    fn classify_image_source_rejects_absolute_paths_and_allows_relative_paths() {
+        let dir = std::env::temp_dir().join(format!("dax_md_img_test_{}", std::process::id()));
+        let assets_dir = dir.join("assets");
+        fs::create_dir_all(&assets_dir).unwrap();
+
+        let base = dir.join("README.md");
+        let rel_img = assets_dir.join("diagram.png");
+        fs::write(&base, "# Doc\n").unwrap();
+        fs::write(&rel_img, b"png-stub").unwrap();
+
+        // Legitimate relative local image paths continue to work
+        match classify_image_source(&base, "assets/diagram.png") {
+            ImageSource::Local(resolved) => {
+                assert_eq!(resolved, resolve_safe_local_path(&rel_img).unwrap());
+            }
+            other => panic!("expected ImageSource::Local, got {other:?}"),
+        }
+
+        // Absolute Unix and Windows paths are rejected
+        assert_eq!(
+            classify_image_source(&base, "/etc/passwd"),
+            ImageSource::Invalid("/etc/passwd".to_owned())
+        );
+        assert_eq!(
+            classify_image_source(&base, r"C:\Windows\System32\drivers\etc\hosts"),
+            ImageSource::Invalid(r"C:\Windows\System32\drivers\etc\hosts".to_owned())
+        );
+        assert_eq!(
+            classify_image_source(&base, r"C:\Windows\win.ini"),
+            ImageSource::Invalid(r"C:\Windows\win.ini".to_owned())
+        );
+        assert_eq!(
+            classify_image_source(&base, "/Windows/win.ini"),
+            ImageSource::Invalid("/Windows/win.ini".to_owned())
+        );
+
+        // Even an absolute path pointing to an existing sibling image is rejected
+        let abs_img = resolve_safe_local_path(&rel_img)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            classify_image_source(&base, &abs_img),
+            ImageSource::Invalid(abs_img)
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

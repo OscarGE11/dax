@@ -7,9 +7,9 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -296,8 +296,8 @@ fn drain_requests(ipc_dir: &Path) -> Vec<PathBuf> {
 
     let mut out = Vec::new();
     for req_path in req_files {
-        let ok_size = fs::metadata(&req_path)
-            .map(|m| m.is_file() && m.len() <= MAX_REQ_BYTES)
+        let ok_size = fs::symlink_metadata(&req_path)
+            .map(|m| !m.file_type().is_symlink() && m.is_file() && m.len() <= MAX_REQ_BYTES)
             .unwrap_or(false);
         if ok_size {
             if let Ok(content) = fs::read_to_string(&req_path) {
@@ -324,7 +324,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("dax_ipc_test_{label}_{}_{nanos}", std::process::id()))
+        std::env::temp_dir().join(format!(
+            "dax_ipc_test_{label}_{}_{nanos}",
+            std::process::id()
+        ))
     }
 
     #[test]
@@ -387,5 +390,25 @@ mod tests {
                 new_window: true,
             }
         );
+    }
+
+    #[test]
+    fn drain_requests_ignores_and_cleans_up_oversized_req_files() {
+        let dir = unique_ipc_dir("oversized");
+        fs::create_dir_all(&dir).unwrap();
+
+        let oversized_path = dir.join("open-999-1.req");
+        let oversized_payload = "a".repeat((MAX_REQ_BYTES as usize) + 1);
+        fs::write(&oversized_path, oversized_payload.as_bytes()).unwrap();
+
+        let valid_path = dir.join("open-999-2.req");
+        fs::write(&valid_path, "C:\\docs\\valid.md\n").unwrap();
+
+        let drained = drain_requests(&dir);
+        assert_eq!(drained, vec![PathBuf::from(r"C:\docs\valid.md")]);
+        assert!(!oversized_path.exists());
+        assert!(!valid_path.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

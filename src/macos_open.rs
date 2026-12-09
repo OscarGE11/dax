@@ -42,14 +42,15 @@ pub fn drain_opened_files() -> Vec<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
 mod macos_impl {
     use std::path::PathBuf;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
 
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject, Imp, ProtocolObject, Sel};
-    use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, sel};
+    use objc2::{declare_class, msg_send_id, mutability, sel, ClassType, DeclaredClass};
     use objc2_app_kit::{NSApplication, NSApplicationWillFinishLaunchingNotification};
     use objc2_foundation::{
         MainThreadMarker, NSArray, NSNotification, NSNotificationCenter, NSObject, NSURL,
@@ -63,6 +64,8 @@ mod macos_impl {
     declare_class!(
         struct DaxLaunchObserver;
 
+        // SAFETY: `DaxLaunchObserver` subclasses `NSObject`, is restricted to the main thread
+        // (`MainThreadOnly`), and uses a unique Objective-C class name.
         unsafe impl ClassType for DaxLaunchObserver {
             type Super = NSObject;
             type Mutability = mutability::MainThreadOnly;
@@ -71,9 +74,13 @@ mod macos_impl {
 
         impl DeclaredClass for DaxLaunchObserver {}
 
+        // SAFETY: The `willFinishLaunching:` selector matches AppKit's notification callback
+        // signature `void (*)(id, SEL, NSNotification *)`.
         unsafe impl DaxLaunchObserver {
             #[method(willFinishLaunching:)]
             fn will_finish_launching(&self, _notification: &NSNotification) {
+                // SAFETY: `NSApplicationWillFinishLaunchingNotification` is delivered on the
+                // main thread after `winit` installs its application delegate.
                 unsafe { attach_to_delegate() };
             }
         }
@@ -90,11 +97,12 @@ mod macos_impl {
             let Some(url) = urls.get(idx) else {
                 continue;
             };
-            // SAFETY: `NSURL::isFileURL` and `NSURL::path` are standard read-only Foundation getters.
+            // SAFETY: `NSURL::isFileURL` is a read-only Foundation getter on a valid `NSURL`.
             let is_file = unsafe { url.isFileURL() };
             if !is_file {
                 continue;
             }
+            // SAFETY: `NSURL::path` is a read-only Foundation getter returning an optional `NSString`.
             if let Some(ns_path) = unsafe { url.path() } {
                 let s = ns_path.to_string();
                 if !s.is_empty() {
@@ -118,6 +126,14 @@ mod macos_impl {
     }
 
     /// Attach `application:openURLs:` onto `winit`'s `NSApplicationDelegate` class once.
+    ///
+    /// # Safety
+    /// Uses Objective-C runtime FFI (`object_getClass`, `sel_registerName`, `class_addMethod`)
+    /// and transmuting `application_open_urls` to `Imp`. Main-thread execution is verified via
+    /// `MainThreadMarker::new()`, `cls_ptr` is checked for null, and `application_open_urls`
+    /// matches AppKit's `"v@:@@"` ABI for `application:openURLs:`.
+    // SAFETY: Guards AppKit access with `MainThreadMarker::new()`, validates non-null class
+    // pointers, and registers `application_open_urls` with the exact `"v@:@@"` Objective-C ABI.
     unsafe fn attach_to_delegate() {
         if DELEGATE_HOOKED.swap(true, Ordering::SeqCst) {
             return;
@@ -130,7 +146,9 @@ mod macos_impl {
 
         let app = NSApplication::sharedApplication(mtm);
         let cls_ptr: *mut objc2::ffi::objc_class = if let Some(delegate) = app.delegate() {
-            let raw_obj = (&*delegate as *const ProtocolObject<_>).cast::<objc2::ffi::objc_object>();
+            let raw_obj =
+                (&*delegate as *const ProtocolObject<_>).cast::<objc2::ffi::objc_object>();
+            // SAFETY: `raw_obj` points to the live `NSApplication` delegate instance.
             objc2::ffi::object_getClass(raw_obj).cast_mut()
         } else if let Some(cls) = AnyClass::get("WinitApplicationDelegate") {
             (cls as *const AnyClass)
@@ -147,7 +165,11 @@ mod macos_impl {
         }
 
         type OpenUrlsFn = extern "C" fn(&AnyObject, Sel, &NSApplication, &NSArray<NSURL>);
+        // SAFETY: `OpenUrlsFn` is an `extern "C"` function pointer with the exact `"v@:@@"`
+        // signature expected by AppKit for `application:openURLs:`, matching `Imp`.
         let imp: Imp = std::mem::transmute::<OpenUrlsFn, Imp>(application_open_urls);
+        // SAFETY: Static C-string literals are NUL-terminated and live for `'static`; `cls_ptr`
+        // is non-null and refers to the Objective-C delegate class.
         let sel_ptr = objc2::ffi::sel_registerName(c"application:openURLs:".as_ptr());
         let types = c"v@:@@".as_ptr();
         let _ = objc2::ffi::class_addMethod(cls_ptr, sel_ptr, Some(imp), types);
@@ -158,6 +180,10 @@ mod macos_impl {
             return;
         }
 
+        // SAFETY: `DaxLaunchObserver` is registered with the Objective-C runtime via
+        // `declare_class!`, `new` returns an owned instance that is intentionally leaked via
+        // `mem::forget` so `NSNotificationCenter` never holds a dangling observer pointer, and
+        // `attach_to_delegate()` checks `MainThreadMarker::new()` before calling into AppKit.
         unsafe {
             let observer: Retained<DaxLaunchObserver> =
                 msg_send_id![DaxLaunchObserver::class(), new];
@@ -180,6 +206,8 @@ mod macos_impl {
         if let Ok(mut guard) = WAKE_CTX.lock() {
             *guard = Some(ctx);
         }
+        // SAFETY: `attach_to_delegate()` is idempotent, verifies `MainThreadMarker::new()`,
+        // and only registers `application:openURLs:` once on the delegate class.
         unsafe {
             attach_to_delegate();
         }
