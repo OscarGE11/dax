@@ -5,6 +5,22 @@ All notable changes to **daX** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.4] - 2026-12-09
+
+### Fixed
+- Persist Git Bash/Bash (`shopt -s histappend` + `history -a`) and macOS Zsh (`APPEND_HISTORY` + `INC_APPEND_HISTORY`) command history incrementally after each command so history survives closing tabs or windows.
+- Fixed an IPC acknowledgment race in `src/ipc.rs` so forwarded paths are queued and notified before `.req` removal.
+
+### Security & Supply Chain
+- Enforced `#![deny(unsafe_code)]` at crate roots with `#[allow(unsafe_code)]` scoped solely to the macOS Finder FFI bridge (`src/macos_open.rs`), added `deny.toml` (`cargo deny check`), hardened IPC symlink handling, and blocked absolute local paths in Markdown images.
+- Pinned all GitHub Actions by full 40-char commit SHAs, switched macOS ad-hoc signing to inside-out verification, added CycloneDX SBOM generation, SLSA build provenance attestations (`actions/attest`), and draft-to-publish immutable releases.
+- Added MIT `LICENSE`, `SECURITY.md`, WinGet manifests (`daX.daX`), and automatic landing version sync from GitHub Releases.
+
+## [0.5.3] - 2026-12-09
+
+### Fixed
+- Prevented multiline Markdown table rows from overlapping when the last column is short.
+
 ## [0.5.2] - 2026-12-09
 
 ### Fixed

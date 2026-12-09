@@ -308,6 +308,60 @@ mod tests {
     }
 
     #[test]
+    fn pty_session_git_bash_persists_history_across_kill() {
+        let profiles = discover_profiles();
+        let Some(bash_profile) = profiles
+            .into_iter()
+            .find(|p| p.kind == ShellKind::GitBash && p.available)
+        else {
+            return;
+        };
+
+        let hist_path =
+            std::env::temp_dir().join(format!("dax_bash_hist_test_{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&hist_path);
+        let hist_unix = hist_path.to_string_lossy().replace('\\', "/");
+
+        let mut session = PtySession::spawn(&bash_profile, 100, 30, None, || {})
+            .expect("GitBash PtySession::spawn failed");
+
+        let cmd = format!(
+            "export HISTFILE='{hist_unix}'\r\necho DAX_HIST_PERSIST_MARKER\r\necho DAX_HIST_DONE\r\n"
+        );
+        session
+            .write_bytes(cmd.as_bytes())
+            .expect("write_bytes failed");
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let mut collected = String::new();
+        while Instant::now() < deadline {
+            let chunk = session.try_read_all();
+            if !chunk.is_empty() {
+                collected.push_str(&String::from_utf8_lossy(&chunk));
+                if collected.contains("DAX_HIST_DONE") {
+                    if let Ok(contents) = std::fs::read_to_string(&hist_path) {
+                        if contents.contains("echo DAX_HIST_PERSIST_MARKER") {
+                            break;
+                        }
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        // Simulate closing the tab/window via X (hard kill, no `exit`)
+        session.kill();
+        assert!(!session.is_alive());
+
+        let persisted = std::fs::read_to_string(&hist_path).unwrap_or_default();
+        let _ = std::fs::remove_file(&hist_path);
+        assert!(
+            persisted.contains("echo DAX_HIST_PERSIST_MARKER"),
+            "Expected Git Bash command to persist to HISTFILE before kill, got: {persisted:?}"
+        );
+    }
+
+    #[test]
     fn pty_session_powershell_emits_osc_9001() {
         let profiles = discover_profiles();
         let Some(pwsh_profile) = profiles

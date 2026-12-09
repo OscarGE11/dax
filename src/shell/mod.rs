@@ -18,6 +18,10 @@ const BASHRC_SCRIPT: &str = "\
 # daX lightweight prompt hook (no OhMyPosh)
 export TERM=xterm-256color
 export COLORTERM=truecolor
+shopt -s histappend
+HISTCONTROL=\"${HISTCONTROL:-ignoredups}\"
+HISTSIZE=\"${HISTSIZE:-5000}\"
+HISTFILESIZE=\"${HISTFILESIZE:-10000}\"
 case \"$OSTYPE\" in
   darwin*)
     export CLICOLOR=1
@@ -67,6 +71,7 @@ __dax_prompt_cmd() {
     dur=$(( __dax_now - __dax_cmd_start ))
     if (( dur < 0 )); then dur=0; fi
     __dax_in_cmd=0
+    history -a 2>/dev/null || true
   fi
   local u=\"${USER:-${USERNAME:-user}}\"
   printf '\\033]9001;user=%s;ms=%s;exit=%s;cwd=%s\\007' \"$u\" \"$dur\" \"$exit_code\" \"$PWD\"
@@ -118,6 +123,10 @@ unset __dax_self __dax_user_rc
 export TERM=xterm-256color
 export COLORTERM=truecolor
 export CLICOLOR=1
+HISTFILE=\"${HISTFILE:-$HOME/.zsh_history}\"
+HISTSIZE=\"${HISTSIZE:-10000}\"
+SAVEHIST=\"${SAVEHIST:-10000}\"
+setopt APPEND_HISTORY INC_APPEND_HISTORY
 setopt prompt_percent
 zmodload zsh/datetime 2>/dev/null || true
 autoload -Uz add-zsh-hook
@@ -1300,5 +1309,13 @@ mod tests {
         // None falls back to OS default
         let auto = resolve_default_profile(&profiles, None);
         assert!(auto.available);
+    }
+
+    #[test]
+    fn shell_hooks_enable_incremental_history_persistence() {
+        assert!(BASHRC_SCRIPT.contains("shopt -s histappend"));
+        assert!(BASHRC_SCRIPT.contains("history -a"));
+        assert!(ZSHRC_SCRIPT.contains("APPEND_HISTORY"));
+        assert!(ZSHRC_SCRIPT.contains("INC_APPEND_HISTORY"));
     }
 }
