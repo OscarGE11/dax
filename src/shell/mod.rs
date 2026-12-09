@@ -118,6 +118,7 @@ unset __dax_self __dax_user_rc
 export TERM=xterm-256color
 export COLORTERM=truecolor
 export CLICOLOR=1
+setopt prompt_percent
 zmodload zsh/datetime 2>/dev/null || true
 autoload -Uz add-zsh-hook
 
@@ -151,10 +152,19 @@ __dax_precmd() {
     if (( dur < 0 )); then dur=0; fi
     __dax_in_cmd=0
   fi
-  PROMPT=\"\"
-  RPROMPT=\"\"
   local u=\"${USER:-user}\"
-  printf '\\033]9001;user=%s;ms=%s;exit=%s;cwd=%s\\007' \"$u\" \"$dur\" \"$exit_code\" \"$PWD\"
+  local u_esc=\"${u//\\%/%%}\"
+  local p_esc=\"${PWD//\\%/%%}\"
+  if [[ -o prompt_subst ]]; then
+    u_esc=\"${u_esc//\\\\/\\\\\\\\}\"
+    u_esc=\"${u_esc//\\$/\\\\\\$}\"
+    u_esc=\"${u_esc//\\`/\\\\\\`}\"
+    p_esc=\"${p_esc//\\\\/\\\\\\\\}\"
+    p_esc=\"${p_esc//\\$/\\\\\\$}\"
+    p_esc=\"${p_esc//\\`/\\\\\\`}\"
+  fi
+  PROMPT=$'%{\\e]9001;user='\"${u_esc}\"';ms='\"${dur}\"';exit='\"${exit_code}\"';cwd='\"${p_esc}\"$'\\a%}'
+  RPROMPT=\"\"
 }
 
 PROMPT=\"\"
@@ -214,7 +224,25 @@ pub fn discover_profiles() -> Vec<ShellProfile> {
 /// Return the highest-priority available shell profile for the current OS.
 pub fn default_profile() -> ShellProfile {
     let profiles = discover_profiles();
+    default_profile_from(&profiles)
+}
 
+/// Resolve the active default shell profile, honoring `preferred` when that profile is available
+/// and gracefully falling back to the OS default otherwise.
+pub fn resolve_default_profile(
+    profiles: &[ShellProfile],
+    preferred: Option<ShellKind>,
+) -> ShellProfile {
+    if let Some(kind) = preferred {
+        if let Some(p) = profiles.iter().find(|p| p.kind == kind && p.available) {
+            return p.clone();
+        }
+    }
+    default_profile_from(profiles)
+}
+
+/// Return the highest-priority available OS default shell profile from a discovered list.
+pub fn default_profile_from(profiles: &[ShellProfile]) -> ShellProfile {
     #[cfg(windows)]
     {
         for kind in [ShellKind::GitBash, ShellKind::PowerShell, ShellKind::Cmd] {
@@ -223,8 +251,9 @@ pub fn default_profile() -> ShellProfile {
             }
         }
         profiles
-            .into_iter()
+            .iter()
             .find(|p| p.kind == ShellKind::Cmd)
+            .cloned()
             .unwrap_or_else(|| ShellProfile {
                 kind: ShellKind::Cmd,
                 name: ShellKind::Cmd.display_name().to_string(),
@@ -261,8 +290,8 @@ pub fn default_profile() -> ShellProfile {
             }
         }
         profiles
-            .into_iter()
-            .next()
+            .first()
+            .cloned()
             .unwrap_or_else(|| ShellProfile {
                 kind: ShellKind::Zsh,
                 name: ShellKind::Zsh.display_name().to_string(),
@@ -609,7 +638,8 @@ fn read_small_file_to_string(path: &Path) -> Option<String> {
     Some(buf)
 }
 
-fn dax_config_dir() -> PathBuf {
+/// Per-user configuration and managed-hook directory for daX.
+pub fn dax_config_dir() -> PathBuf {
     #[cfg(windows)]
     {
         std::env::var_os("LOCALAPPDATA")
@@ -631,7 +661,7 @@ fn dax_config_dir() -> PathBuf {
     }
 }
 
-fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+pub(crate) fn ensure_private_dir(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("Failed to create '{}': {e}", dir.display()))?;
     #[cfg(unix)]
     {
@@ -641,7 +671,7 @@ fn ensure_private_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn write_managed_file(dir: &Path, filename: &str, content: &str) -> Result<PathBuf, String> {
+pub(crate) fn write_managed_file(dir: &Path, filename: &str, content: &str) -> Result<PathBuf, String> {
     let target_path = dir.join(filename);
     let already_current = fs::read_to_string(&target_path)
         .map(|existing| existing == content)
@@ -1154,6 +1184,8 @@ mod tests {
             .expect("Zsh should set managed ZDOTDIR");
         let zshrc = fs::read_to_string(Path::new(zdotdir).join(".zshrc")).unwrap();
         assert!(zshrc.contains("9001;user="));
+        assert!(zshrc.contains("setopt prompt_percent"));
+        assert!(zshrc.contains("PROMPT=$'%{\\e]9001;user='"));
         assert!(zshrc.contains("add-zsh-hook precmd __dax_precmd"));
 
         // Fish (macOS / Unix)
@@ -1173,5 +1205,72 @@ mod tests {
         assert_eq!(fish_argv[0], "/opt/homebrew/bin/fish");
         assert!(fish_argv.contains(&"-C".to_string()));
         assert!(fish_argv.last().unwrap().contains("9001;user="));
+    }
+
+    #[test]
+    fn resolve_default_profile_honors_available_preference_and_falls_back() {
+        let profiles = vec![
+            ShellProfile {
+                kind: ShellKind::Zsh,
+                name: "Zsh".to_string(),
+                executable: "/bin/zsh".to_string(),
+                args: vec!["-i".to_string(), "-l".to_string()],
+                available: true,
+            },
+            ShellProfile {
+                kind: ShellKind::Bash,
+                name: "Bash".to_string(),
+                executable: "/bin/bash".to_string(),
+                args: vec!["-i".to_string()],
+                available: true,
+            },
+            ShellProfile {
+                kind: ShellKind::Fish,
+                name: "Fish".to_string(),
+                executable: "fish".to_string(),
+                args: vec!["-i".to_string()],
+                available: false,
+            },
+            ShellProfile {
+                kind: ShellKind::GitBash,
+                name: "Git Bash".to_string(),
+                executable: r"C:\Program Files\Git\bin\bash.exe".to_string(),
+                args: vec!["-i".to_string()],
+                available: true,
+            },
+            ShellProfile {
+                kind: ShellKind::PowerShell,
+                name: "PowerShell".to_string(),
+                executable: "powershell.exe".to_string(),
+                args: vec![],
+                available: true,
+            },
+            ShellProfile {
+                kind: ShellKind::Cmd,
+                name: "Command Prompt".to_string(),
+                executable: "cmd.exe".to_string(),
+                args: vec![],
+                available: true,
+            },
+        ];
+
+        // Explicit available choice wins on every OS
+        assert_eq!(
+            resolve_default_profile(&profiles, Some(ShellKind::Bash)).kind,
+            ShellKind::Bash
+        );
+        assert_eq!(
+            resolve_default_profile(&profiles, Some(ShellKind::PowerShell)).kind,
+            ShellKind::PowerShell
+        );
+
+        // Unavailable preferred shell falls back cleanly to OS default
+        let fallback = resolve_default_profile(&profiles, Some(ShellKind::Fish));
+        assert!(fallback.available);
+        assert_ne!(fallback.kind, ShellKind::Fish);
+
+        // None falls back to OS default
+        let auto = resolve_default_profile(&profiles, None);
+        assert!(auto.available);
     }
 }

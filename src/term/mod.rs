@@ -551,10 +551,10 @@ impl Perform for TerminalCore {
                 let blank = self.blank_cell();
                 match mode {
                     0 => {
-                        // Cursor to end of screen
-                        if self.cursor_col == 0 {
-                            self.screen[self.cursor_row].prompt = None;
-                        }
+                        // Cursor to end of screen.
+                        // Preserve `prompt` metadata on the current row (just like CSI K) so
+                        // Zsh's ZLE / Fish prompt redraws (`\r\x1b[J` at col 0) never wipe out
+                        // the native Powerline pill on the active prompt line.
                         for cell in &mut self.screen[self.cursor_row].cells[self.cursor_col..] {
                             *cell = blank;
                         }
@@ -1348,6 +1348,16 @@ mod tests {
         term.feed_bytes(b"cargo test");
         assert_eq!(row_text(term.visible_rows()[2]), "cargo test");
         assert_eq!(term.visible_rows()[2].prompt.as_ref(), Some(&expected));
+
+        // Zsh ZLE emits `\r\x1b[J` (ED 0 at col 0) when refreshing a prompt line;
+        // the current row's pill must survive while rows below are cleared.
+        term.feed_bytes(b"\r\x1b[J");
+        assert_eq!(row_text(term.visible_rows()[2]), "");
+        assert_eq!(term.visible_rows()[2].prompt.as_ref(), Some(&expected));
+
+        // Full screen clear (ED 2) clears all prompt pills.
+        term.feed_bytes(b"\x1b[2J\x1b[3;1H");
+        assert_eq!(term.visible_rows()[2].prompt, None);
 
         // Verify home shortening & MSYS conversion + pure-Rust .git/HEAD detection via helper
         let home = Some("C:\\Users\\alice");

@@ -2,13 +2,14 @@
 
 **daX** (*dash + X*) is a lightweight, blazing-fast, 100% safe native Rust terminal emulator for **Windows** and **macOS (Apple Silicon)** with:
 - Built-in Powerline pill prompt (**CWD** + optional **Git branch** / exit status chevron) rendered natively on the GPU — **no OhMyPosh, OhMyZsh, or Nerd Fonts required**.
-- Dark borderless rounded window with integrated tab bar (`+`, shell profile selector `v`, window controls).
+- Dark borderless rounded window with integrated tab bar (`+`, shell profile selector `v`, Settings gear, window controls).
+- Built-in **Settings** window (`Cmd+,` on macOS, `Ctrl+,` on Windows) to choose and persist your default shell in `settings.toml`.
 - Out-of-the-box shells:
-  - **macOS:** **Zsh** (default), **Bash**, and **Fish** via native POSIX PTY.
-  - **Windows:** **Git Bash** (default), **PowerShell**, and **CMD** via Windows ConPTY.
+  - **macOS:** **Zsh**, **Bash**, and **Fish** via native POSIX PTY (configurable default).
+  - **Windows:** **Git Bash**, **PowerShell**, and **CMD** via Windows ConPTY (configurable default).
 - Native shortcuts:
-  - **macOS:** `Cmd+C` / `Cmd+V`, `Cmd+T` / `Cmd+W`, `Cmd+Shift+[` / `Cmd+Shift+]`, `Cmd+` / `Cmd-` / `Cmd+0` (`Ctrl+C` always sends `SIGINT`).
-  - **Windows:** `Ctrl+Shift+C` / `Ctrl+Shift+V`, `Ctrl+Shift+T` / `Ctrl+Shift+W`, `Ctrl+Tab`, `Ctrl+` / `Ctrl-` / `Ctrl+0`.
+  - **macOS:** `Cmd+C` / `Cmd+V`, `Cmd+T` / `Cmd+W`, `Cmd+,` (Settings), `Cmd+Shift+[` / `Cmd+Shift+]`, `Cmd+` / `Cmd-` / `Cmd+0` (`Ctrl+C` always sends `SIGINT`).
+  - **Windows:** `Ctrl+Shift+C` / `Ctrl+Shift+V`, `Ctrl+Shift+T` / `Ctrl+Shift+W`, `Ctrl+,` (Settings), `Ctrl+Tab`, `Ctrl+` / `Ctrl-` / `Ctrl+0`.
 
 ## Security Design
 - **100% safe Rust** (`unsafe`-free application code), zero network access, zero telemetry, no admin privileges required.

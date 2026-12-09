@@ -14,6 +14,7 @@ pub enum ShortcutAction {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    OpenSettings,
 }
 
 /// Detect daX application-level shortcuts before forwarding keys to the PTY.
@@ -47,6 +48,7 @@ pub fn detect_shortcut_for_platform(
                 Key::Plus | Key::Equals => Some(ShortcutAction::ZoomIn),
                 Key::Minus => Some(ShortcutAction::ZoomOut),
                 Key::Num0 => Some(ShortcutAction::ZoomReset),
+                Key::Comma => Some(ShortcutAction::OpenSettings),
                 _ => None,
             };
         }
@@ -84,6 +86,7 @@ pub fn detect_shortcut_for_platform(
             Key::Plus | Key::Equals => Some(ShortcutAction::ZoomIn),
             Key::Minus => Some(ShortcutAction::ZoomOut),
             Key::Num0 => Some(ShortcutAction::ZoomReset),
+            Key::Comma => Some(ShortcutAction::OpenSettings),
             _ => None,
         }
     }
@@ -410,6 +413,10 @@ mod tests {
             detect_shortcut_for_platform(Key::Num0, mods(true, false, false), false),
             Some(ShortcutAction::ZoomReset)
         );
+        assert_eq!(
+            detect_shortcut_for_platform(Key::Comma, mods(true, false, false), false),
+            Some(ShortcutAction::OpenSettings)
+        );
         // Plain Ctrl+C is NOT Copy shortcut (it sends SIGINT)
         assert_eq!(
             detect_shortcut_for_platform(Key::C, mods(true, false, false), false),
@@ -451,6 +458,10 @@ mod tests {
         assert_eq!(
             detect_shortcut_for_platform(Key::OpenBracket, cmd_shift, true),
             Some(ShortcutAction::PrevTab)
+        );
+        assert_eq!(
+            detect_shortcut_for_platform(Key::Comma, cmd, true),
+            Some(ShortcutAction::OpenSettings)
         );
         assert_eq!(key_to_vt_bytes(Key::C, cmd), None);
         let mac_ctrl = Modifiers {

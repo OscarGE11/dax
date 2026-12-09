@@ -2,9 +2,11 @@
 
 pub mod input;
 pub mod pills;
+pub mod settings;
 pub mod terminal_view;
 pub mod titlebar;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{
@@ -12,15 +14,17 @@ use eframe::egui::{
     Order, Stroke, StrokeKind, ViewportCommand,
 };
 
+use crate::config::{AppConfig, config_file_path};
 use crate::pty::PtySession;
-use crate::shell::{default_profile, discover_profiles};
+use crate::shell::{discover_profiles, resolve_default_profile};
 use crate::term::TerminalState;
-use crate::types::{ShellProfile, theme};
+use crate::types::{ShellKind, ShellProfile, theme};
 use crate::ui::input::{
     ShortcutAction, copy_to_clipboard, detect_shortcut, format_paste_bytes, key_to_vt_bytes,
     read_from_clipboard,
 };
 use crate::ui::pills::color32;
+use crate::ui::settings::{SettingsStatus, show_settings_modal};
 use crate::ui::terminal_view::{ViewportInteractionState, show_terminal_view};
 use crate::ui::titlebar::{
     TITLEBAR_HEIGHT, TabHeader, handle_window_edge_resize, show_titlebar,
@@ -72,6 +76,8 @@ impl Tab {
 
 /// Root eframe application state for daX terminal.
 pub struct DaxApp {
+    config: AppConfig,
+    config_path: PathBuf,
     profiles: Vec<ShellProfile>,
     default_profile: ShellProfile,
     tabs: Vec<Tab>,
@@ -79,6 +85,8 @@ pub struct DaxApp {
     next_tab_id: u64,
     font_size: f32,
     profile_menu_open: bool,
+    settings_open: bool,
+    settings_status: Option<SettingsStatus>,
     viewport_interaction: ViewportInteractionState,
     default_user: String,
 }
@@ -90,13 +98,17 @@ impl DaxApp {
         configure_fonts(&cc.egui_ctx);
         configure_visuals(&cc.egui_ctx);
 
+        let config = AppConfig::load();
+        let config_path = config_file_path();
         let profiles = discover_profiles();
-        let def_profile = default_profile();
+        let def_profile = resolve_default_profile(&profiles, config.default_shell);
         let default_user = std::env::var("USERNAME")
             .or_else(|_| std::env::var("USER"))
             .unwrap_or_else(|_| "user".to_owned());
 
         let mut app = Self {
+            config,
+            config_path,
             profiles,
             default_profile: def_profile.clone(),
             tabs: Vec::new(),
@@ -104,12 +116,44 @@ impl DaxApp {
             next_tab_id: 1,
             font_size: DEFAULT_FONT_SIZE,
             profile_menu_open: false,
+            settings_open: false,
+            settings_status: None,
             viewport_interaction: ViewportInteractionState::default(),
             default_user,
         };
 
         app.open_tab(&cc.egui_ctx, def_profile);
         app
+    }
+
+    fn toggle_settings(&mut self) {
+        self.settings_open = !self.settings_open;
+        if self.settings_open {
+            self.profile_menu_open = false;
+            self.settings_status = None;
+        }
+    }
+
+    fn set_default_shell(&mut self, choice: Option<ShellKind>) {
+        self.config.default_shell = choice;
+        self.default_profile = resolve_default_profile(&self.profiles, self.config.default_shell);
+        match self.config.save() {
+            Ok(_) => {
+                let label = if self.default_profile.name.is_empty() {
+                    self.default_profile.kind.display_name()
+                } else {
+                    self.default_profile.name.as_str()
+                };
+                self.settings_status = Some(SettingsStatus::Saved(format!(
+                    "Saved — new tabs & next launch will use {label}"
+                )));
+            }
+            Err(err) => {
+                self.settings_status = Some(SettingsStatus::Error(format!(
+                    "Could not save settings: {err}"
+                )));
+            }
+        }
     }
 
     fn open_tab(&mut self, ctx: &egui::Context, profile: ShellProfile) {
@@ -246,10 +290,34 @@ impl DaxApp {
             ShortcutAction::ZoomReset => {
                 self.font_size = DEFAULT_FONT_SIZE;
             }
+            ShortcutAction::OpenSettings => {
+                self.toggle_settings();
+            }
         }
     }
 
     fn process_keyboard_events(&mut self, ctx: &egui::Context) {
+        if self.settings_open {
+            let events = ctx.input(|i| i.events.clone());
+            for event in events {
+                if let Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    if key == egui::Key::Escape
+                        || detect_shortcut(key, modifiers) == Some(ShortcutAction::OpenSettings)
+                    {
+                        self.settings_open = false;
+                        break;
+                    }
+                }
+            }
+            return;
+        }
+
         if self.profile_menu_open || self.tabs.is_empty() {
             return;
         }
@@ -371,12 +439,17 @@ impl eframe::App for DaxApp {
                     ui,
                     &tab_headers,
                     &self.profiles,
+                    self.default_profile.kind,
                     &mut self.profile_menu_open,
+                    self.settings_open,
                     is_maximized,
                     corner_radius,
                 );
             });
 
+        if titlebar_actions.open_settings {
+            self.toggle_settings();
+        }
         if let Some(idx) = titlebar_actions.activate_tab {
             if idx < self.tabs.len() {
                 self.active_tab = idx;
@@ -397,7 +470,7 @@ impl eframe::App for DaxApp {
         }
 
         // 5. Terminal viewport panel
-        let allow_pointer = !edge_resize_started && !self.profile_menu_open;
+        let allow_pointer = !edge_resize_started && !self.profile_menu_open && !self.settings_open;
         let mut paste_requested = false;
 
         egui::CentralPanel::default()
@@ -430,7 +503,30 @@ impl eframe::App for DaxApp {
             self.paste_into_active(None, now);
         }
 
-        // 6. Subtle 1px outer border on unmaximized borderless window
+        // 6. Settings modal overlay (when open)
+        if self.settings_open {
+            let settings_actions = show_settings_modal(
+                ctx,
+                &self.profiles,
+                self.config.default_shell,
+                self.default_profile.kind,
+                &self.config_path,
+                self.settings_status.as_ref(),
+                corner_radius,
+            );
+            if let Some(choice) = settings_actions.set_default_shell {
+                self.set_default_shell(choice);
+            }
+            if settings_actions.open_new_tab {
+                let profile = self.default_profile.clone();
+                self.open_tab(ctx, profile);
+            }
+            if settings_actions.close {
+                self.settings_open = false;
+            }
+        }
+
+        // 7. Subtle 1px outer border on unmaximized borderless window
         if !is_maximized {
             let fg_painter =
                 ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("dax_window_border")));

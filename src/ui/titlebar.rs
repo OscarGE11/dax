@@ -14,6 +14,7 @@ use crate::ui::pills::color32;
 pub const TITLEBAR_HEIGHT: f32 = 38.0;
 
 const WINDOW_CTRL_W: f32 = 46.0;
+const SETTINGS_BTN_W: f32 = 36.0;
 const RESIZE_EDGE_PX: f32 = 5.0;
 const RESIZE_CORNER_PX: f32 = 9.0;
 
@@ -32,6 +33,7 @@ pub struct TitlebarActions {
     pub close_tab: Option<usize>,
     pub new_tab_default: bool,
     pub new_tab_profile: Option<ShellProfile>,
+    pub open_settings: bool,
 }
 
 /// Detect pointer hover/press along the outer edges of the borderless window and
@@ -204,6 +206,38 @@ pub fn paint_shell_icon(painter: &Painter, center: Pos2, kind: ShellKind) {
     }
 }
 
+/// Paint a crisp vector gear icon centered at `center` with outer radius `radius`.
+pub fn paint_gear_icon(painter: &Painter, center: Pos2, radius: f32, color: Color32) {
+    let ring_r = radius * 0.58;
+    let inner_r = radius * 0.25;
+    let tooth_start = radius * 0.68;
+    let tooth_end = radius;
+    let tooth_stroke = Stroke::new((radius * 0.26).clamp(1.3, 2.2), color);
+
+    for i in 0..8 {
+        let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
+        let (sin_a, cos_a) = angle.sin_cos();
+        painter.line_segment(
+            [
+                pos2(center.x + cos_a * tooth_start, center.y + sin_a * tooth_start),
+                pos2(center.x + cos_a * tooth_end, center.y + sin_a * tooth_end),
+            ],
+            tooth_stroke,
+        );
+    }
+
+    painter.circle_stroke(
+        center,
+        ring_r,
+        Stroke::new((radius * 0.22).clamp(1.2, 2.0), color),
+    );
+    painter.circle_stroke(
+        center,
+        inner_r,
+        Stroke::new((radius * 0.16).clamp(1.0, 1.5), color),
+    );
+}
+
 /// Paint the mini daX brand mark (`18x18` rounded dark badge with blue offset shadow & `>_` + `daX`).
 fn paint_brand_badge(painter: &Painter, bar_rect: Rect) {
     let accent_blue = color32(theme::DAX_ACCENT_BLUE);
@@ -259,12 +293,15 @@ fn paint_brand_badge(painter: &Painter, bar_rect: Rect) {
 }
 
 /// Render the custom integrated dark title/tab bar and optional profile selector popup.
+#[allow(clippy::too_many_arguments)]
 pub fn show_titlebar(
     ctx: &egui::Context,
     ui: &mut egui::Ui,
     tabs: &[TabHeader<'_>],
     profiles: &[ShellProfile],
+    default_kind: ShellKind,
     profile_menu_open: &mut bool,
+    settings_open: bool,
     is_maximized: bool,
     corner_radius: u8,
 ) -> TitlebarActions {
@@ -307,16 +344,17 @@ pub fn show_titlebar(
         Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
     );
 
-    // Reserve far-right space for Minimize, Maximize/Restore, Close buttons
+    // Reserve far-right space for Settings gear + Minimize, Maximize/Restore, Close buttons
     let controls_total_w = WINDOW_CTRL_W * 3.0;
     let controls_left = (bar_rect.right() - controls_total_w).max(bar_rect.left());
+    let settings_left = (controls_left - SETTINGS_BTN_W).max(bar_rect.left());
 
     // Reserve space for `+` and `v` buttons plus minimum draggable gap
     let new_btn_group_w = 56.0;
     let min_drag_gap = 48.0;
     let tabs_left = bar_rect.left() + 82.0;
     let tab_gap = 2.0;
-    let max_tabs_area_w = (controls_left - tabs_left - new_btn_group_w - min_drag_gap).max(48.0);
+    let max_tabs_area_w = (settings_left - tabs_left - new_btn_group_w - min_drag_gap).max(48.0);
     let tab_count = tabs.len().max(1);
     let total_gaps = tab_gap * tab_count.saturating_sub(1) as f32;
     let raw_tab_w = (max_tabs_area_w - total_gaps) / tab_count as f32;
@@ -519,11 +557,11 @@ pub fn show_titlebar(
     }
 
     // Draggable empty titlebar strip
-    let drag_left = (drop_rect.right() + 4.0).min(controls_left);
-    if controls_left > drag_left {
+    let drag_left = (drop_rect.right() + 4.0).min(settings_left);
+    if settings_left > drag_left {
         let drag_rect = Rect::from_min_max(
             pos2(drag_left, bar_rect.top()),
-            pos2(controls_left, bar_rect.bottom()),
+            pos2(settings_left, bar_rect.bottom()),
         );
         let drag_resp = ui.interact(drag_rect, Id::new("dax_titlebar_drag"), Sense::click_and_drag());
         if drag_resp.double_clicked() {
@@ -532,6 +570,49 @@ pub fn show_titlebar(
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
     }
+
+    // Settings gear button right before window controls
+    let settings_btn_rect = Rect::from_center_size(
+        pos2(settings_left + SETTINGS_BTN_W * 0.5, bar_rect.center().y),
+        vec2(28.0, 26.0),
+    );
+    let settings_resp = ui.interact(
+        settings_btn_rect,
+        Id::new("dax_titlebar_settings_btn"),
+        Sense::click(),
+    );
+    if settings_resp.hovered() || settings_open {
+        painter.rect_filled(
+            settings_btn_rect,
+            CornerRadius::same(5),
+            if settings_open {
+                color32(theme::BG_TAB_ACTIVE)
+            } else {
+                color32(theme::BG_TAB_HOVER)
+            },
+        );
+    }
+    let gear_fg = if settings_open {
+        color32(theme::DAX_ACCENT_BLUE)
+    } else if settings_resp.hovered() {
+        Color32::WHITE
+    } else {
+        color32(theme::FG_MUTED)
+    };
+    paint_gear_icon(&painter, settings_btn_rect.center(), 6.2, gear_fg);
+    if settings_resp.clicked() {
+        actions.open_settings = true;
+        *profile_menu_open = false;
+    }
+
+    // Subtle divider between Settings gear and window controls
+    painter.line_segment(
+        [
+            pos2(controls_left - 0.5, bar_rect.top() + 10.0),
+            pos2(controls_left - 0.5, bar_rect.bottom() - 10.0),
+        ],
+        Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
+    );
 
     // Window control buttons on the far right: Minimize, Maximize/Restore, Close
     let min_rect = Rect::from_min_size(pos2(controls_left, bar_rect.top()), vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT));
@@ -610,7 +691,7 @@ pub fn show_titlebar(
 
     // Profile selector dropdown popup menu
     if *profile_menu_open {
-        let menu_width = 196.0;
+        let menu_width = 216.0;
         let clamped_x = plus_rect
             .left()
             .min((bar_rect.right() - menu_width - 14.0).max(bar_rect.left() + 4.0));
@@ -636,7 +717,7 @@ pub fn show_titlebar(
 
                 frame.show(ui, |ui| {
                     ui.set_min_width(menu_width);
-                    for (idx, profile) in visible_profiles.iter().enumerate() {
+                    for profile in &visible_profiles {
                         let (row_rect, row_resp) = ui.allocate_exact_size(
                             vec2(menu_width, 30.0),
                             Sense::click(),
@@ -663,11 +744,77 @@ pub fn show_titlebar(
                             color32(theme::FG_DEFAULT),
                         );
 
+                        if profile.kind == default_kind {
+                            p.text(
+                                pos2(row_rect.right() - 8.0, row_rect.center().y),
+                                Align2::RIGHT_CENTER,
+                                "Default",
+                                FontId::proportional(10.5),
+                                color32(theme::DAX_ACCENT_BLUE),
+                            );
+                        }
+
                         if row_resp.clicked() {
                             actions.new_tab_profile = Some((*profile).clone());
                             *profile_menu_open = false;
                         }
-                        let _ = idx;
+                    }
+
+                    // Divider before Settings item
+                    let (div_rect, _) = ui.allocate_exact_size(vec2(menu_width, 9.0), Sense::hover());
+                    ui.painter().line_segment(
+                        [
+                            pos2(div_rect.left() + 6.0, div_rect.center().y),
+                            pos2(div_rect.right() - 6.0, div_rect.center().y),
+                        ],
+                        Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
+                    );
+
+                    // Settings row
+                    let (set_rect, set_resp) = ui.allocate_exact_size(
+                        vec2(menu_width, 30.0),
+                        Sense::click(),
+                    );
+                    let sp = ui.painter_at(set_rect);
+                    if set_resp.hovered() {
+                        sp.rect_filled(
+                            set_rect,
+                            CornerRadius::same(4),
+                            color32(theme::BG_TAB_HOVER),
+                        );
+                    }
+                    paint_gear_icon(
+                        &sp,
+                        pos2(set_rect.left() + 14.0, set_rect.center().y),
+                        5.6,
+                        if set_resp.hovered() {
+                            Color32::WHITE
+                        } else {
+                            color32(theme::FG_MUTED)
+                        },
+                    );
+                    sp.text(
+                        pos2(set_rect.left() + 30.0, set_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        "Settings",
+                        FontId::proportional(13.0),
+                        color32(theme::FG_DEFAULT),
+                    );
+                    let shortcut_hint = if cfg!(target_os = "macos") {
+                        "Cmd+,"
+                    } else {
+                        "Ctrl+,"
+                    };
+                    sp.text(
+                        pos2(set_rect.right() - 8.0, set_rect.center().y),
+                        Align2::RIGHT_CENTER,
+                        shortcut_hint,
+                        FontId::proportional(11.0),
+                        color32(theme::FG_MUTED),
+                    );
+                    if set_resp.clicked() {
+                        actions.open_settings = true;
+                        *profile_menu_open = false;
                     }
                 });
             });

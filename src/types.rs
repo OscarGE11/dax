@@ -33,6 +33,31 @@ impl ShellKind {
             ShellKind::Fish => "fish",
         }
     }
+
+    /// Stable, lowercase identifier used in `settings.toml`.
+    pub fn config_id(&self) -> &'static str {
+        match self {
+            ShellKind::GitBash => "git_bash",
+            ShellKind::PowerShell => "powershell",
+            ShellKind::Cmd => "cmd",
+            ShellKind::Zsh => "zsh",
+            ShellKind::Bash => "bash",
+            ShellKind::Fish => "fish",
+        }
+    }
+
+    /// Parse a `ShellKind` from its `settings.toml` identifier (case-insensitive).
+    pub fn from_config_id(id: &str) -> Option<Self> {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "git_bash" | "git-bash" | "gitbash" => Some(ShellKind::GitBash),
+            "powershell" | "pwsh" => Some(ShellKind::PowerShell),
+            "cmd" | "command_prompt" => Some(ShellKind::Cmd),
+            "zsh" => Some(ShellKind::Zsh),
+            "bash" => Some(ShellKind::Bash),
+            "fish" => Some(ShellKind::Fish),
+            _ => None,
+        }
+    }
 }
 
 /// Resolved launch configuration for a shell profile.

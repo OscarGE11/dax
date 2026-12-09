@@ -1,3 +1,4 @@
+pub mod config;
 pub mod pty;
 pub mod shell;
 pub mod term;
