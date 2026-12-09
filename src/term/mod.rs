@@ -1011,11 +1011,7 @@ impl TerminalState {
                 continue;
             }
 
-            let col_start = if line_idx == start.line {
-                start.col
-            } else {
-                0
-            };
+            let col_start = if line_idx == start.line { start.col } else { 0 };
             let col_end = if line_idx == end.line {
                 end.col.min(row.cells.len() - 1)
             } else {
@@ -1361,10 +1357,7 @@ mod tests {
 
         // Verify home shortening & MSYS conversion + pure-Rust .git/HEAD detection via helper
         let home = Some("C:\\Users\\alice");
-        assert_eq!(
-            prompt::shorten_cwd_for_display("/c/Users/alice", home),
-            "~"
-        );
+        assert_eq!(prompt::shorten_cwd_for_display("/c/Users/alice", home), "~");
         assert_eq!(
             prompt::shorten_cwd_for_display("/c/Users/alice/projects/dax", home),
             "~/projects/dax"
@@ -1536,10 +1529,7 @@ mod tests {
         assert_eq!(p.exit_code, 0);
 
         // Create temporary fake git worktree + detached HEAD to verify pure-Rust reader
-        let base = std::env::temp_dir().join(format!(
-            "dax_term_git_test_{}",
-            std::process::id()
-        ));
+        let base = std::env::temp_dir().join(format!("dax_term_git_test_{}", std::process::id()));
         let gitdir = base.join("actual_gitdir");
         let worktree = base.join("wt");
         let nested = worktree.join("sub").join("dir");
@@ -1563,10 +1553,7 @@ mod tests {
             "0123456789abcdef0123456789abcdef01234567\n",
         )
         .unwrap();
-        assert_eq!(
-            prompt::read_git_branch(&nested).as_deref(),
-            Some("0123456")
-        );
+        assert_eq!(prompt::read_git_branch(&nested).as_deref(), Some("0123456"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

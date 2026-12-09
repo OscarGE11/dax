@@ -7,15 +7,15 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, ColorImage, CornerRadius, CursorIcon, FontFamily, FontId, Frame,
-    Id, Layout, Margin, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, TextFormat,
-    TextureHandle, TextureOptions, UiBuilder, WidgetText, pos2, text::LayoutJob, vec2,
+    self, pos2, text::LayoutJob, vec2, Align, Align2, Color32, ColorImage, CornerRadius,
+    CursorIcon, FontFamily, FontId, Frame, Id, Layout, Margin, Rect, RichText, ScrollArea, Sense,
+    Stroke, StrokeKind, TextFormat, TextureHandle, TextureOptions, UiBuilder, WidgetText,
 };
 
 use crate::markdown::{
-    Block, ImageSource, Inline, LinkTarget, MAX_IMAGE_BYTES, MarkdownDocument, SearchMatch,
-    TableAlign, classify_image_source, load_markdown_file, parse_markdown, resolve_link_target,
-    search_document,
+    classify_image_source, load_markdown_file, parse_markdown, resolve_link_target,
+    search_document, Block, ImageSource, Inline, LinkTarget, MarkdownDocument, SearchMatch,
+    TableAlign, MAX_IMAGE_BYTES,
 };
 use crate::shell::shorten_path;
 use crate::types::theme;
@@ -252,14 +252,14 @@ impl MarkdownTabState {
             return cached.clone();
         }
         let result = load_local_texture(ctx, img_path);
-        self.image_cache.insert(img_path.to_path_buf(), result.clone());
+        self.image_cache
+            .insert(img_path.to_path_buf(), result.clone());
         result
     }
 }
 
 fn load_local_texture(ctx: &egui::Context, img_path: &Path) -> Result<TextureHandle, String> {
-    let meta = fs::metadata(img_path)
-        .map_err(|e| format!("Image unreadable: {e}"))?;
+    let meta = fs::metadata(img_path).map_err(|e| format!("Image unreadable: {e}"))?;
     if !meta.is_file() {
         return Err("Not a regular image file".to_owned());
     }
@@ -398,7 +398,8 @@ pub fn show_markdown_view(
     };
 
     let available = ui.available_rect_before_wrap();
-    let show_toc = state.toc_open && !state.raw_mode && !doc.toc.is_empty() && available.width() >= 680.0;
+    let show_toc =
+        state.toc_open && !state.raw_mode && !doc.toc.is_empty() && available.width() >= 680.0;
 
     // 4. Main split: optional TOC sidebar + scrollable reading pane.
     // Explicitly assign top-down layouts and clip rects to both panes so neither can
@@ -451,11 +452,10 @@ pub fn show_markdown_view(
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 let row_w = (TOC_WIDTH - 26.0).max(80.0);
                                 for entry in &doc.toc {
-                                    let indent = ((entry.level.saturating_sub(1)) as f32 * 12.0).min(36.0);
-                                    let (row_rect, resp) = ui.allocate_exact_size(
-                                        vec2(row_w, 26.0),
-                                        Sense::click(),
-                                    );
+                                    let indent =
+                                        ((entry.level.saturating_sub(1)) as f32 * 12.0).min(36.0);
+                                    let (row_rect, resp) =
+                                        ui.allocate_exact_size(vec2(row_w, 26.0), Sense::click());
                                     if resp.hovered() {
                                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                                         ui.painter().rect_filled(
@@ -641,20 +641,16 @@ pub fn show_markdown_view(
                                 state.navigate_to(path, anchor, now);
                             }
                         } else {
-                            state.status_notice = Some((
-                                format!("Linked file not found: {}", path.display()),
-                                now,
-                            ));
+                            state.status_notice =
+                                Some((format!("Linked file not found: {}", path.display()), now));
                         }
                     }
                     LinkTarget::ExternalHttp(url) => {
                         ctx.open_url(egui::OpenUrl::new_tab(url));
                     }
                     LinkTarget::Unsupported(raw) => {
-                        state.status_notice = Some((
-                            format!("Blocked unsupported link: {raw}"),
-                            now,
-                        ));
+                        state.status_notice =
+                            Some((format!("Blocked unsupported link: {raw}"), now));
                     }
                 }
             }
@@ -691,10 +687,8 @@ fn show_reader_toolbar(
     now: f64,
     actions: &mut MarkdownViewActions,
 ) {
-    let (bar_rect, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), TOOLBAR_HEIGHT),
-        Sense::hover(),
-    );
+    let (bar_rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), TOOLBAR_HEIGHT), Sense::hover());
     let painter = ui.painter_at(bar_rect);
     painter.rect_filled(bar_rect, CornerRadius::ZERO, color32(theme::BG_TITLEBAR));
     painter.line_segment(
@@ -742,9 +736,14 @@ fn show_reader_toolbar(
 
             // Outline / TOC toggle
             let has_toc = state.doc.as_ref().is_some_and(|d| !d.toc.is_empty());
-            if toolbar_pill_button(ui, "≡ Outline", state.toc_open && !state.raw_mode, !has_toc || state.raw_mode)
-                .on_hover_text("Toggle Table of Contents sidebar")
-                .clicked()
+            if toolbar_pill_button(
+                ui,
+                "≡ Outline",
+                state.toc_open && !state.raw_mode,
+                !has_toc || state.raw_mode,
+            )
+            .on_hover_text("Toggle Table of Contents sidebar")
+            .clicked()
                 && has_toc
                 && !state.raw_mode
             {
@@ -765,7 +764,10 @@ fn show_reader_toolbar(
             path_label.on_hover_text(&full_path);
 
             // Live-reload pulse badge
-            if state.reloaded_at.is_some_and(|t| now - t < RELOAD_BADGE_SECS) {
+            if state
+                .reloaded_at
+                .is_some_and(|t| now - t < RELOAD_BADGE_SECS)
+            {
                 ui.ctx().request_repaint();
                 Frame::NONE
                     .fill(Color32::from_rgba_unmultiplied(0x23, 0x7A, 0x63, 70))
@@ -852,10 +854,8 @@ fn show_reader_toolbar(
 }
 
 fn show_search_bar(ui: &mut egui::Ui, state: &mut MarkdownTabState) {
-    let (bar_rect, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), SEARCHBAR_HEIGHT),
-        Sense::hover(),
-    );
+    let (bar_rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), SEARCHBAR_HEIGHT), Sense::hover());
     let painter = ui.painter_at(bar_rect);
     painter.rect_filled(bar_rect, CornerRadius::ZERO, color32(theme::BG_TAB_ACTIVE));
     painter.line_segment(
@@ -957,7 +957,11 @@ fn toolbar_pill_button(
         color32(theme::FG_DEFAULT),
     );
     let size = vec2(galley.size().x + 14.0, 24.0);
-    let sense = if disabled { Sense::hover() } else { Sense::click() };
+    let sense = if disabled {
+        Sense::hover()
+    } else {
+        Sense::click()
+    };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
 
     let bg = if disabled {
@@ -992,8 +996,19 @@ fn toolbar_pill_button(
 
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(5), bg);
-    p.rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0_f32, border), StrokeKind::Inside);
-    p.text(rect.center(), Align2::CENTER_CENTER, label, font_body(11.8), fg);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(5),
+        Stroke::new(1.0_f32, border),
+        StrokeKind::Inside,
+    );
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font_body(11.8),
+        fg,
+    );
 
     resp
 }
@@ -1090,11 +1105,15 @@ fn render_block(
     events: &mut RenderEvents,
 ) {
     match block {
-        Block::Heading {
-            level, inlines, ..
-        } => {
+        Block::Heading { level, inlines, .. } => {
             let top_space = match level {
-                1 => if block_idx == 0 { 2.0 } else { 22.0 },
+                1 => {
+                    if block_idx == 0 {
+                        2.0
+                    } else {
+                        22.0
+                    }
+                }
                 2 => 20.0,
                 3 => 16.0,
                 _ => 12.0,
@@ -1183,8 +1202,7 @@ fn render_block(
                     ui.set_width(col_w);
 
                     // Header strip with language badge + Copy button
-                    let (hdr_rect, _) =
-                        ui.allocate_exact_size(vec2(col_w, 30.0), Sense::hover());
+                    let (hdr_rect, _) = ui.allocate_exact_size(vec2(col_w, 30.0), Sense::hover());
                     let hp = ui.painter_at(hdr_rect);
                     hp.rect_filled(
                         hdr_rect,
@@ -1384,8 +1402,7 @@ fn render_block(
                     let mp = ui.painter();
 
                     if let Some(checked) = item.task {
-                        let box_rect =
-                            Rect::from_center_size(m_rect.center(), vec2(14.0, 14.0));
+                        let box_rect = Rect::from_center_size(m_rect.center(), vec2(14.0, 14.0));
                         if checked {
                             mp.rect_filled(
                                 box_rect,
@@ -1420,11 +1437,7 @@ fn render_block(
                             color32(theme::FG_MUTED),
                         );
                     } else {
-                        mp.circle_filled(
-                            m_rect.center(),
-                            2.6,
-                            color32(theme::DAX_ACCENT_BLUE),
-                        );
+                        mp.circle_filled(m_rect.center(), 2.6, color32(theme::DAX_ACCENT_BLUE));
                     }
 
                     ui.vertical(|ui| {
@@ -1472,34 +1485,32 @@ fn render_block(
         Block::Image { alt, url, .. } => {
             ui.add_space(4.0);
             match classify_image_source(&state.path, url) {
-                ImageSource::Local(img_path) => {
-                    match state.load_or_get_image(ctx, &img_path) {
-                        Ok(tex) => {
-                            let natural = tex.size_vec2();
-                            let max_w = col_w.min(760.0);
-                            let scale_fit = if natural.x > max_w && natural.x > 0.0 {
-                                max_w / natural.x
-                            } else {
-                                1.0
-                            };
-                            let draw_size = natural * scale_fit;
-                            let img_widget = egui::Image::new((tex.id(), draw_size))
-                                .corner_radius(CornerRadius::same(6));
-                            ui.add(img_widget);
-                            if !alt.trim().is_empty() {
-                                ui.add_space(4.0);
-                                ui.label(
-                                    RichText::new(alt)
-                                        .font(font_italic(12.0 * scale))
-                                        .color(color32(theme::FG_MUTED)),
-                                );
-                            }
-                        }
-                        Err(err) => {
-                            render_image_placeholder(ui, alt, &format!("Local image error: {err}"));
+                ImageSource::Local(img_path) => match state.load_or_get_image(ctx, &img_path) {
+                    Ok(tex) => {
+                        let natural = tex.size_vec2();
+                        let max_w = col_w.min(760.0);
+                        let scale_fit = if natural.x > max_w && natural.x > 0.0 {
+                            max_w / natural.x
+                        } else {
+                            1.0
+                        };
+                        let draw_size = natural * scale_fit;
+                        let img_widget = egui::Image::new((tex.id(), draw_size))
+                            .corner_radius(CornerRadius::same(6));
+                        ui.add(img_widget);
+                        if !alt.trim().is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(alt)
+                                    .font(font_italic(12.0 * scale))
+                                    .color(color32(theme::FG_MUTED)),
+                            );
                         }
                     }
-                }
+                    Err(err) => {
+                        render_image_placeholder(ui, alt, &format!("Local image error: {err}"));
+                    }
+                },
                 ImageSource::RemoteBlocked(remote) => {
                     render_image_placeholder(
                         ui,
@@ -1790,8 +1801,14 @@ fn render_table(
                 let header_bg = Color32::from_rgb(0x21, 0x24, 0x2A);
                 let stripe_bg = Color32::from_rgb(0x1D, 0x1F, 0x24);
                 let header_sep = Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE));
-                let row_sep = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0x34, 0x37, 0x3D, 130));
-                let col_sep = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0x34, 0x37, 0x3D, 75));
+                let row_sep = Stroke::new(
+                    1.0_f32,
+                    Color32::from_rgba_unmultiplied(0x34, 0x37, 0x3D, 130),
+                );
+                let col_sep = Stroke::new(
+                    1.0_f32,
+                    Color32::from_rgba_unmultiplied(0x34, 0x37, 0x3D, 75),
+                );
 
                 for (row_idx, row) in prepared_rows.into_iter().enumerate() {
                     let (_, row_rect) = ui.allocate_space(vec2(table_w, row.height));
@@ -1844,7 +1861,8 @@ fn render_table(
                             pos2(x + cell_pad_x, row_rect.top() + cell_pad_y),
                             pos2(
                                 (x + cw - cell_pad_x).max(x + cell_pad_x + 1.0),
-                                (row_rect.bottom() - cell_pad_y).max(row_rect.top() + cell_pad_y + 1.0),
+                                (row_rect.bottom() - cell_pad_y)
+                                    .max(row_rect.top() + cell_pad_y + 1.0),
                             ),
                         );
                         ui.allocate_new_ui(
@@ -2016,17 +2034,41 @@ fn build_inline_job(
             Inline::Strong(children) => {
                 let mut next = style;
                 next.bold = true;
-                build_inline_job(children, next, query, is_active_hit, job, links, char_cursor);
+                build_inline_job(
+                    children,
+                    next,
+                    query,
+                    is_active_hit,
+                    job,
+                    links,
+                    char_cursor,
+                );
             }
             Inline::Emphasis(children) => {
                 let mut next = style;
                 next.italic = true;
-                build_inline_job(children, next, query, is_active_hit, job, links, char_cursor);
+                build_inline_job(
+                    children,
+                    next,
+                    query,
+                    is_active_hit,
+                    job,
+                    links,
+                    char_cursor,
+                );
             }
             Inline::Strikethrough(children) => {
                 let mut next = style;
                 next.strike = true;
-                build_inline_job(children, next, query, is_active_hit, job, links, char_cursor);
+                build_inline_job(
+                    children,
+                    next,
+                    query,
+                    is_active_hit,
+                    job,
+                    links,
+                    char_cursor,
+                );
             }
             Inline::Link {
                 url,
@@ -2037,7 +2079,15 @@ fn build_inline_job(
                 let mut next = style;
                 next.is_link = true;
                 next.color = color32(theme::ANSI_16[4]); // Crisp One Dark blue #61AFEF
-                build_inline_job(children, next, query, is_active_hit, job, links, char_cursor);
+                build_inline_job(
+                    children,
+                    next,
+                    query,
+                    is_active_hit,
+                    job,
+                    links,
+                    char_cursor,
+                );
                 let end = *char_cursor;
                 if end > start {
                     links.push(LinkRegion {
@@ -2092,7 +2142,10 @@ fn inline_text_format(style: InlineStyle) -> TextFormat {
         fmt.strikethrough = Stroke::new(1.1_f32, style.color);
     }
     if style.is_link {
-        fmt.underline = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0xFF, 0x78, 0x49, 150));
+        fmt.underline = Stroke::new(
+            1.0_f32,
+            Color32::from_rgba_unmultiplied(0xFF, 0x78, 0x49, 150),
+        );
     }
     fmt
 }
@@ -2224,7 +2277,10 @@ mod tests {
         let natural = [150.0, 220.0, 180.0, 450.0, 160.0, 140.0, 200.0, 240.0];
         let widths = compute_table_column_widths(&natural, 760.0, 44.0, 120.0, 320.0);
         let sum: f32 = widths.iter().sum();
-        assert!(sum > 760.0, "expected horizontal scroll overflow, got {sum}");
+        assert!(
+            sum > 760.0,
+            "expected horizontal scroll overflow, got {sum}"
+        );
         assert!(widths.iter().all(|w| (120.0..=320.0).contains(w)));
         assert!((widths[3] - 320.0).abs() < 0.01);
     }

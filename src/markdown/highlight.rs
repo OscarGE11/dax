@@ -1,7 +1,7 @@
 //! Lightweight, zero-dependency, pure-Rust syntax highlighter for fenced code blocks
 //! using daX's One Dark color palette.
 
-use crate::types::{RgbColor, theme};
+use crate::types::{theme, RgbColor};
 
 /// Semantic token category for code syntax highlighting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,17 +25,17 @@ impl TokenKind {
     pub fn color(self) -> RgbColor {
         match self {
             TokenKind::Plain => theme::FG_DEFAULT,
-            TokenKind::Keyword => theme::ANSI_16[5],            // Magenta #C678DD
-            TokenKind::Type => theme::ANSI_16[3],               // Yellow  #E5C07B
-            TokenKind::String => theme::ANSI_16[2],             // Green   #98C379
-            TokenKind::Comment => theme::ANSI_16[8],            // Muted   #5C6370
+            TokenKind::Keyword => theme::ANSI_16[5], // Magenta #C678DD
+            TokenKind::Type => theme::ANSI_16[3],    // Yellow  #E5C07B
+            TokenKind::String => theme::ANSI_16[2],  // Green   #98C379
+            TokenKind::Comment => theme::ANSI_16[8], // Muted   #5C6370
             TokenKind::Number => RgbColor::new(0xD1, 0x9A, 0x66), // Warm orange
-            TokenKind::Function => theme::ANSI_16[4],           // Blue    #61AFEF
-            TokenKind::Attribute => theme::ANSI_16[6],          // Cyan    #56B6C2
-            TokenKind::Key => theme::ANSI_16[1],                // Coral   #E06C75
-            TokenKind::DiffAdd => theme::ANSI_16[2],            // Green
-            TokenKind::DiffDel => theme::ANSI_16[1],            // Red
-            TokenKind::DiffHunk => theme::ANSI_16[6],           // Cyan
+            TokenKind::Function => theme::ANSI_16[4], // Blue    #61AFEF
+            TokenKind::Attribute => theme::ANSI_16[6], // Cyan    #56B6C2
+            TokenKind::Key => theme::ANSI_16[1],     // Coral   #E06C75
+            TokenKind::DiffAdd => theme::ANSI_16[2], // Green
+            TokenKind::DiffDel => theme::ANSI_16[1], // Red
+            TokenKind::DiffHunk => theme::ANSI_16[6], // Cyan
         }
     }
 }
@@ -306,7 +306,9 @@ fn highlight_line(
                 i += 1;
             }
             let name_start = i;
-            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-' || bytes[i] == b':') {
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-' || bytes[i] == b':')
+            {
                 i += 1;
             }
             push_span(&mut spans, &line[start..name_start], TokenKind::Plain);
@@ -459,7 +461,10 @@ fn is_literal_const(family: LangFamily, word: &str) -> bool {
             let u = word.to_ascii_uppercase();
             matches!(u.as_str(), "TRUE" | "FALSE" | "NULL")
         }
-        _ => matches!(word, "true" | "false" | "null" | "nil" | "undefined" | "NaN"),
+        _ => matches!(
+            word,
+            "true" | "false" | "null" | "nil" | "undefined" | "NaN"
+        ),
     }
 }
 
@@ -553,7 +558,8 @@ fn is_keyword(family: LangFamily, word: &str) -> bool {
         ),
         LangFamily::Python => matches!(
             word,
-            "and" | "as"
+            "and"
+                | "as"
                 | "assert"
                 | "async"
                 | "await"
@@ -620,7 +626,8 @@ fn is_keyword(family: LangFamily, word: &str) -> bool {
         ),
         LangFamily::CLike => matches!(
             word,
-            "auto" | "break"
+            "auto"
+                | "break"
                 | "case"
                 | "catch"
                 | "class"
@@ -720,9 +727,11 @@ fn is_keyword(family: LangFamily, word: &str) -> bool {
             word,
             "important" | "media" | "keyframes" | "from" | "to" | "auto" | "none" | "flex" | "grid"
         ),
-        LangFamily::Json | LangFamily::Toml | LangFamily::Yaml | LangFamily::Markup | LangFamily::Diff => {
-            false
-        }
+        LangFamily::Json
+        | LangFamily::Toml
+        | LangFamily::Yaml
+        | LangFamily::Markup
+        | LangFamily::Diff => false,
         LangFamily::Generic => matches!(
             word,
             "if" | "else"
@@ -783,8 +792,20 @@ fn is_builtin_type(family: LangFamily, word: &str) -> bool {
         ),
         LangFamily::JsTs => matches!(
             word,
-            "string" | "number" | "boolean" | "any" | "unknown" | "never" | "object" | "symbol"
-                | "bigint" | "Promise" | "Array" | "Record" | "Map" | "Set"
+            "string"
+                | "number"
+                | "boolean"
+                | "any"
+                | "unknown"
+                | "never"
+                | "object"
+                | "symbol"
+                | "bigint"
+                | "Promise"
+                | "Array"
+                | "Record"
+                | "Map"
+                | "Set"
         ),
         LangFamily::Python => matches!(
             word,
@@ -792,14 +813,36 @@ fn is_builtin_type(family: LangFamily, word: &str) -> bool {
         ),
         LangFamily::CLike => matches!(
             word,
-            "int" | "long" | "short" | "char" | "float" | "double" | "bool" | "string" | "byte"
-                | "uint" | "int32" | "int64" | "uint32" | "uint64" | "size_t" | "error"
+            "int"
+                | "long"
+                | "short"
+                | "char"
+                | "float"
+                | "double"
+                | "bool"
+                | "string"
+                | "byte"
+                | "uint"
+                | "int32"
+                | "int64"
+                | "uint32"
+                | "uint64"
+                | "size_t"
+                | "error"
         ),
         LangFamily::Sql => {
             let u = word.to_ascii_uppercase();
             matches!(
                 u.as_str(),
-                "INT" | "INTEGER" | "BIGINT" | "TEXT" | "VARCHAR" | "BOOLEAN" | "TIMESTAMP" | "UUID" | "JSONB"
+                "INT"
+                    | "INTEGER"
+                    | "BIGINT"
+                    | "TEXT"
+                    | "VARCHAR"
+                    | "BOOLEAN"
+                    | "TIMESTAMP"
+                    | "UUID"
+                    | "JSONB"
             )
         }
         _ => false,
@@ -815,20 +858,36 @@ mod tests {
         let code = "pub fn main() {\n    // greet\n    println!(\"hello\");\n}";
         let lines = highlight_code(code, "rust");
         assert_eq!(lines.len(), 4);
-        assert!(lines[0].iter().any(|s| s.text == "pub" && s.kind == TokenKind::Keyword));
-        assert!(lines[0].iter().any(|s| s.text == "fn" && s.kind == TokenKind::Keyword));
-        assert!(lines[0].iter().any(|s| s.text == "main" && s.kind == TokenKind::Function));
+        assert!(lines[0]
+            .iter()
+            .any(|s| s.text == "pub" && s.kind == TokenKind::Keyword));
+        assert!(lines[0]
+            .iter()
+            .any(|s| s.text == "fn" && s.kind == TokenKind::Keyword));
+        assert!(lines[0]
+            .iter()
+            .any(|s| s.text == "main" && s.kind == TokenKind::Function));
         assert!(lines[1].iter().any(|s| s.kind == TokenKind::Comment));
-        assert!(lines[2].iter().any(|s| s.text == "println!" && s.kind == TokenKind::Function));
-        assert!(lines[2].iter().any(|s| s.text == "\"hello\"" && s.kind == TokenKind::String));
+        assert!(lines[2]
+            .iter()
+            .any(|s| s.text == "println!" && s.kind == TokenKind::Function));
+        assert!(lines[2]
+            .iter()
+            .any(|s| s.text == "\"hello\"" && s.kind == TokenKind::String));
     }
 
     #[test]
     fn highlights_json_keys_and_diff_lines() {
         let json = highlight_code("{\"name\": \"dax\", \"port\": 42}", "json");
-        assert!(json[0].iter().any(|s| s.text == "\"name\"" && s.kind == TokenKind::Key));
-        assert!(json[0].iter().any(|s| s.text == "\"dax\"" && s.kind == TokenKind::String));
-        assert!(json[0].iter().any(|s| s.text == "42" && s.kind == TokenKind::Number));
+        assert!(json[0]
+            .iter()
+            .any(|s| s.text == "\"name\"" && s.kind == TokenKind::Key));
+        assert!(json[0]
+            .iter()
+            .any(|s| s.text == "\"dax\"" && s.kind == TokenKind::String));
+        assert!(json[0]
+            .iter()
+            .any(|s| s.text == "42" && s.kind == TokenKind::Number));
 
         let diff = highlight_code("@@ -1,2 +1,2 @@\n-old\n+new", "diff");
         assert_eq!(diff[0][0].kind, TokenKind::DiffHunk);
@@ -843,6 +902,8 @@ mod tests {
         assert_eq!(lines[0][0].kind, TokenKind::Comment);
         assert_eq!(lines[1][0].kind, TokenKind::Comment);
         assert!(lines[2].iter().any(|s| s.kind == TokenKind::Comment));
-        assert!(lines[2].iter().any(|s| s.text == "let" && s.kind == TokenKind::Keyword));
+        assert!(lines[2]
+            .iter()
+            .any(|s| s.text == "let" && s.kind == TokenKind::Keyword));
     }
 }

@@ -42,7 +42,9 @@ fn is_safe_local_disk_path(path: &Path) -> bool {
 fn read_small_file_to_string(path: &Path) -> Option<String> {
     let file = File::open(path).ok()?;
     let mut buf = String::new();
-    file.take(MAX_GIT_FILE_BYTES).read_to_string(&mut buf).ok()?;
+    file.take(MAX_GIT_FILE_BYTES)
+        .read_to_string(&mut buf)
+        .ok()?;
     Some(buf)
 }
 
@@ -252,7 +254,10 @@ fn collapse_deep_path(path: &str) -> String {
     let bytes = normalized.as_bytes();
     if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {
         let drive = &normalized[..2];
-        let parts: Vec<&str> = normalized[3..].split('/').filter(|p| !p.is_empty()).collect();
+        let parts: Vec<&str> = normalized[3..]
+            .split('/')
+            .filter(|p| !p.is_empty())
+            .collect();
         if parts.len() > 3 {
             let n = parts.len();
             return format!("{drive}/.../{}/{}", parts[n - 2], parts[n - 1]);

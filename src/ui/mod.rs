@@ -9,9 +9,9 @@ pub mod terminal_view;
 pub mod titlebar;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 #[cfg(not(target_os = "macos"))]
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui::{
@@ -19,24 +19,24 @@ use eframe::egui::{
     Margin, Order, Stroke, StrokeKind, ViewportCommand,
 };
 
-use crate::config::{AppConfig, config_file_path};
+use crate::config::{config_file_path, AppConfig};
 use crate::ipc::IpcListener;
 use crate::macos_open;
 use crate::markdown::{is_markdown_path, resolve_safe_local_path};
 use crate::pty::PtySession;
 use crate::shell::{discover_profiles, resolve_default_profile};
 use crate::term::TerminalState;
-use crate::types::{ShellKind, ShellProfile, theme};
+use crate::types::{theme, ShellKind, ShellProfile};
 use crate::ui::input::{
-    ShortcutAction, copy_to_clipboard, detect_shortcut, format_paste_bytes, key_to_vt_bytes,
-    read_from_clipboard,
+    copy_to_clipboard, detect_shortcut, format_paste_bytes, key_to_vt_bytes, read_from_clipboard,
+    ShortcutAction,
 };
-use crate::ui::markdown_view::{MarkdownTabState, paint_drop_overlay, show_markdown_view};
+use crate::ui::markdown_view::{paint_drop_overlay, show_markdown_view, MarkdownTabState};
 use crate::ui::pills::color32;
-use crate::ui::settings::{SettingsStatus, show_settings_modal};
-use crate::ui::terminal_view::{ViewportInteractionState, show_terminal_view};
+use crate::ui::settings::{show_settings_modal, SettingsStatus};
+use crate::ui::terminal_view::{show_terminal_view, ViewportInteractionState};
 use crate::ui::titlebar::{
-    TITLEBAR_HEIGHT, TabHeader, TabIcon, handle_window_edge_resize, show_titlebar,
+    handle_window_edge_resize, show_titlebar, TabHeader, TabIcon, TITLEBAR_HEIGHT,
 };
 
 /// Default monospace terminal font size in logical points.
@@ -300,7 +300,10 @@ impl DaxApp {
         {
             if let Some(paths) = rfd::FileDialog::new()
                 .set_title("Open Markdown file")
-                .add_filter("Markdown", &["md", "markdown", "mdown", "mkd", "mkdn", "mdx"])
+                .add_filter(
+                    "Markdown",
+                    &["md", "markdown", "mdown", "mkd", "mkdn", "mdx"],
+                )
                 .add_filter("All files", &["*"])
                 .pick_files()
             {
@@ -323,7 +326,10 @@ impl DaxApp {
                 .spawn(move || {
                     let chosen = rfd::FileDialog::new()
                         .set_title("Open Markdown file")
-                        .add_filter("Markdown", &["md", "markdown", "mdown", "mkd", "mkdn", "mdx"])
+                        .add_filter(
+                            "Markdown",
+                            &["md", "markdown", "mdown", "mkd", "mkdn", "mdx"],
+                        )
                         .add_filter("All files", &["*"])
                         .pick_files()
                         .unwrap_or_default();
@@ -648,10 +654,7 @@ impl DaxApp {
             return;
         }
 
-        let is_md = self
-            .tabs
-            .get(self.active_tab)
-            .is_some_and(Tab::is_markdown);
+        let is_md = self.tabs.get(self.active_tab).is_some_and(Tab::is_markdown);
 
         if is_md {
             self.process_markdown_keyboard_events(ctx);
@@ -823,7 +826,10 @@ impl eframe::App for DaxApp {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         if !self.settings_open
             && !self.profile_menu_open
-            && self.tabs.get(self.active_tab).is_some_and(|tab| !tab.is_markdown())
+            && self
+                .tabs
+                .get(self.active_tab)
+                .is_some_and(|tab| !tab.is_markdown())
         {
             // egui uses Tab for focus traversal and Enter/Space to click focused buttons.
             // Route those keys through the terminal's keyboard handler before egui sees them.
@@ -886,7 +892,11 @@ impl DaxApp {
         let mut titlebar_actions = titlebar::TitlebarActions::default();
         egui::TopBottomPanel::top("dax_titlebar")
             .exact_height(TITLEBAR_HEIGHT)
-            .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT).inner_margin(Margin::ZERO))
+            .frame(
+                egui::Frame::NONE
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(Margin::ZERO),
+            )
             .show(ctx, |ui| {
                 titlebar_actions = show_titlebar(
                     ctx,
@@ -932,7 +942,11 @@ impl DaxApp {
         let mut md_actions = markdown_view::MarkdownViewActions::default();
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(Color32::TRANSPARENT).inner_margin(Margin::ZERO))
+            .frame(
+                egui::Frame::NONE
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(Margin::ZERO),
+            )
             .show(ctx, |ui| {
                 if let Some(tab) = self.tabs.get_mut(self.active_tab) {
                     match &mut tab.content {
@@ -1013,8 +1027,10 @@ impl DaxApp {
 
         // 8. Subtle 1px outer border on unmaximized borderless window
         if !is_maximized {
-            let fg_painter =
-                ctx.layer_painter(LayerId::new(Order::Foreground, Id::new("dax_window_border")));
+            let fg_painter = ctx.layer_painter(LayerId::new(
+                Order::Foreground,
+                Id::new("dax_window_border"),
+            ));
             fg_painter.rect_stroke(
                 ctx.screen_rect(),
                 CornerRadius::same(corner_radius),
@@ -1172,9 +1188,13 @@ fn configure_visuals(ctx: &egui::Context) {
 fn quote_dropped_path_for_shell(path: &Path, kind: ShellKind) -> String {
     let raw = path.to_string_lossy();
     let needs_quotes = raw.is_empty()
-        || raw
-            .chars()
-            .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '$' | '`' | '&' | '|' | ';' | '(' | ')' | '<' | '>'));
+        || raw.chars().any(|c| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '\'' | '"' | '$' | '`' | '&' | '|' | ';' | '(' | ')' | '<' | '>'
+                )
+        });
     if !needs_quotes {
         return raw.into_owned();
     }
@@ -1270,9 +1290,10 @@ mod tests {
                     vec![Event::Text("cd Downloads".to_owned()), key_press(key)],
                 );
                 assert_eq!(app.tabs.len(), 1, "{key:?} activated button {id:?}");
-                assert!(output.viewport_output.values().all(|viewport| {
-                    !viewport.commands.contains(&ViewportCommand::Close)
-                }));
+                assert!(output
+                    .viewport_output
+                    .values()
+                    .all(|viewport| { !viewport.commands.contains(&ViewportCommand::Close) }));
                 let TabContent::Terminal(tab) = &app.tabs[0].content else {
                     panic!("Expected a terminal tab");
                 };

@@ -4,14 +4,14 @@
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Id, PointerButton, Pos2, Rect,
-    Sense, Stroke, Vec2, pos2, vec2,
+    self, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, Id, PointerButton, Pos2,
+    Rect, Sense, Stroke, Vec2,
 };
 
 use crate::term::TerminalState;
-use crate::types::{BufferPos, RgbColor, theme};
+use crate::types::{theme, BufferPos, RgbColor};
 use crate::ui::input::copy_to_clipboard;
-use crate::ui::pills::{PILL_TRAILING_GAP, color32, paint_prompt_pills};
+use crate::ui::pills::{color32, paint_prompt_pills, PILL_TRAILING_GAP};
 
 /// Comfortable inner padding around the terminal grid.
 pub const VIEWPORT_PAD: f32 = 10.0;
@@ -132,7 +132,8 @@ pub fn show_terminal_view(
     let row_height = (font_size * 1.44).round().max(18.0);
 
     // Compute target terminal grid dimensions from available inner area
-    let inner_w = (viewport_rect.width() - VIEWPORT_PAD * 2.0 - SCROLLBAR_RESERVE).max(char_width * 10.0);
+    let inner_w =
+        (viewport_rect.width() - VIEWPORT_PAD * 2.0 - SCROLLBAR_RESERVE).max(char_width * 10.0);
     let inner_h = (viewport_rect.height() - VIEWPORT_PAD * 2.0).max(row_height * 4.0);
     let target_cols = (inner_w / char_width).floor().max(10.0) as usize;
     let target_rows = (inner_h / row_height).floor().max(4.0) as usize;
@@ -145,7 +146,10 @@ pub fn show_terminal_view(
     // Display shell spawn failure if any
     if let Some(err) = spawn_error {
         painter.text(
-            pos2(viewport_rect.left() + VIEWPORT_PAD, viewport_rect.top() + VIEWPORT_PAD),
+            pos2(
+                viewport_rect.left() + VIEWPORT_PAD,
+                viewport_rect.top() + VIEWPORT_PAD,
+            ),
             Align2::LEFT_TOP,
             format!("Failed to launch shell:\n{err}"),
             font_id,
@@ -154,7 +158,10 @@ pub fn show_terminal_view(
         return output;
     }
 
-    let grid_origin = pos2(viewport_rect.left() + VIEWPORT_PAD, viewport_rect.top() + VIEWPORT_PAD);
+    let grid_origin = pos2(
+        viewport_rect.left() + VIEWPORT_PAD,
+        viewport_rect.top() + VIEWPORT_PAD,
+    );
     let start_line = term.visible_start_line();
     let total_lines = term.total_lines();
     let cols = term.cols();
@@ -194,7 +201,10 @@ pub fn show_terminal_view(
         let mut col = 0;
         while col < cell_count {
             let cell = &row.cells[col];
-            let pos = BufferPos { line: buf_line, col };
+            let pos = BufferPos {
+                line: buf_line,
+                col,
+            };
             let is_sel = selection.is_some_and(|(s, e)| s <= pos && pos <= e);
             let bg = if is_sel {
                 Some(color32(theme::SELECTION_BG))
@@ -213,7 +223,10 @@ pub fn show_terminal_view(
             col += 1;
             while col < cell_count {
                 let next_cell = &row.cells[col];
-                let next_pos = BufferPos { line: buf_line, col };
+                let next_pos = BufferPos {
+                    line: buf_line,
+                    col,
+                };
                 let next_sel = selection.is_some_and(|(s, e)| s <= next_pos && next_pos <= e);
                 let next_bg = if next_sel {
                     Some(color32(theme::SELECTION_BG))
@@ -303,7 +316,10 @@ pub fn show_terminal_view(
                 let ul_y = row_y + row_height - 2.5;
                 let char_count = text_slice.chars().count();
                 painter.line_segment(
-                    [pos2(run_x, ul_y), pos2(run_x + char_count as f32 * char_width, ul_y)],
+                    [
+                        pos2(run_x, ul_y),
+                        pos2(run_x + char_count as f32 * char_width, ul_y),
+                    ],
                     Stroke::new(1.0_f32, fg),
                 );
             }
@@ -319,8 +335,8 @@ pub fn show_terminal_view(
             let cursor_on = if elapsed < CURSOR_SOLID_AFTER_INPUT_SECS {
                 true
             } else {
-                let ticks = ((elapsed - CURSOR_SOLID_AFTER_INPUT_SECS) / CURSOR_BLINK_INTERVAL_SECS)
-                    as u64;
+                let ticks =
+                    ((elapsed - CURSOR_SOLID_AFTER_INPUT_SECS) / CURSOR_BLINK_INTERVAL_SECS) as u64;
                 ticks.is_multiple_of(2)
             };
 
@@ -331,7 +347,11 @@ pub fn show_terminal_view(
                 let cursor_w = (char_width * 0.72).clamp(5.0, 9.0);
                 let cursor_rect =
                     Rect::from_min_size(pos2(cx, cy), vec2(cursor_w, (row_height - 4.0).max(8.0)));
-                painter.rect_filled(cursor_rect, CornerRadius::same(1), color32(theme::CURSOR_COLOR));
+                painter.rect_filled(
+                    cursor_rect,
+                    CornerRadius::same(1),
+                    color32(theme::CURSOR_COLOR),
+                );
             }
 
             // Keep blink ticking at low frequency without spinning CPU
@@ -342,7 +362,10 @@ pub fn show_terminal_view(
     // Subtle dark scrollbar on the right when scrollback history exists
     let max_scroll = term.max_scroll_offset();
     let scrollbar_rect = Rect::from_min_max(
-        pos2(viewport_rect.right() - SCROLLBAR_RESERVE, viewport_rect.top() + 4.0),
+        pos2(
+            viewport_rect.right() - SCROLLBAR_RESERVE,
+            viewport_rect.top() + 4.0,
+        ),
         pos2(viewport_rect.right() - 2.0, viewport_rect.bottom() - 4.0),
     );
 
@@ -371,7 +394,8 @@ pub fn show_terminal_view(
             interaction.dragging_scrollbar = true;
             if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
                 let usable = (track_h - thumb_h).max(1.0);
-                let frac = ((pos.y - scrollbar_rect.top() - thumb_h * 0.5) / usable).clamp(0.0, 1.0);
+                let frac =
+                    ((pos.y - scrollbar_rect.top() - thumb_h * 0.5) / usable).clamp(0.0, 1.0);
                 let desired_offset = ((1.0 - frac) * max_scroll as f32).round() as usize;
                 let current = term.scroll_offset();
                 if desired_offset > current {

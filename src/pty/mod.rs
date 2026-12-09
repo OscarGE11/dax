@@ -91,8 +91,7 @@ impl PtySession {
                         }
                         Ok(n) => {
                             {
-                                let mut guard =
-                                    buf_clone.lock().unwrap_or_else(|e| e.into_inner());
+                                let mut guard = buf_clone.lock().unwrap_or_else(|e| e.into_inner());
                                 guard.extend_from_slice(&chunk[..n]);
                                 if guard.len() > MAX_PTY_BUFFER_BYTES {
                                     let excess = guard.len() - MAX_PTY_BUFFER_BYTES;

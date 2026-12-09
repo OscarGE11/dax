@@ -209,11 +209,7 @@ return ' ' \
 pub fn discover_profiles() -> Vec<ShellProfile> {
     #[cfg(windows)]
     {
-        vec![
-            discover_git_bash(),
-            discover_powershell(),
-            discover_cmd(),
-        ]
+        vec![discover_git_bash(), discover_powershell(), discover_cmd()]
     }
     #[cfg(not(windows))]
     {
@@ -289,16 +285,13 @@ pub fn default_profile_from(profiles: &[ShellProfile]) -> ShellProfile {
                 return p.clone();
             }
         }
-        profiles
-            .first()
-            .cloned()
-            .unwrap_or_else(|| ShellProfile {
-                kind: ShellKind::Zsh,
-                name: ShellKind::Zsh.display_name().to_string(),
-                executable: "/bin/zsh".to_string(),
-                args: vec!["-i".to_string(), "-l".to_string()],
-                available: false,
-            })
+        profiles.first().cloned().unwrap_or_else(|| ShellProfile {
+            kind: ShellKind::Zsh,
+            name: ShellKind::Zsh.display_name().to_string(),
+            executable: "/bin/zsh".to_string(),
+            args: vec!["-i".to_string(), "-l".to_string()],
+            available: false,
+        })
     }
 }
 
@@ -472,9 +465,8 @@ fn discover_git_bash() -> ShellProfile {
 #[cfg(windows)]
 fn discover_powershell() -> ShellProfile {
     // Prefer standard trusted installation paths before searching PATH to avoid PATH hijacking.
-    let mut pwsh_candidates: Vec<PathBuf> = vec![PathBuf::from(
-        r"C:\Program Files\PowerShell\7\pwsh.exe",
-    )];
+    let mut pwsh_candidates: Vec<PathBuf> =
+        vec![PathBuf::from(r"C:\Program Files\PowerShell\7\pwsh.exe")];
     if let Some(pf) = std::env::var_os("ProgramW6432") {
         pwsh_candidates.push(PathBuf::from(pf).join(r"PowerShell\7\pwsh.exe"));
     }
@@ -543,14 +535,22 @@ fn discover_cmd() -> ShellProfile {
 
 #[cfg(windows)]
 fn is_wsl_bash(path: &Path) -> bool {
-    let lower = path.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
+    let lower = path
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .replace('/', "\\");
     lower.ends_with(r"\system32\bash.exe")
         || lower.ends_with(r"\syswow64\bash.exe")
         || lower.ends_with(r"\windowsapps\bash.exe")
 }
 
 #[cfg(not(windows))]
-fn discover_unix_shell(kind: ShellKind, exe_name: &str, trusted_paths: &[&str], args: Vec<String>) -> ShellProfile {
+fn discover_unix_shell(
+    kind: ShellKind,
+    exe_name: &str,
+    trusted_paths: &[&str],
+    args: Vec<String>,
+) -> ShellProfile {
     let found = trusted_paths
         .iter()
         .map(PathBuf::from)
@@ -580,7 +580,12 @@ fn discover_zsh() -> ShellProfile {
     discover_unix_shell(
         ShellKind::Zsh,
         "zsh",
-        &["/bin/zsh", "/opt/homebrew/bin/zsh", "/usr/local/bin/zsh", "/usr/bin/zsh"],
+        &[
+            "/bin/zsh",
+            "/opt/homebrew/bin/zsh",
+            "/usr/local/bin/zsh",
+            "/usr/bin/zsh",
+        ],
         vec!["-i".to_string(), "-l".to_string()],
     )
 }
@@ -590,7 +595,12 @@ fn discover_unix_bash() -> ShellProfile {
     discover_unix_shell(
         ShellKind::Bash,
         "bash",
-        &["/opt/homebrew/bin/bash", "/usr/local/bin/bash", "/bin/bash", "/usr/bin/bash"],
+        &[
+            "/opt/homebrew/bin/bash",
+            "/usr/local/bin/bash",
+            "/bin/bash",
+            "/usr/bin/bash",
+        ],
         vec!["-i".to_string()],
     )
 }
@@ -600,7 +610,11 @@ fn discover_fish() -> ShellProfile {
     discover_unix_shell(
         ShellKind::Fish,
         "fish",
-        &["/opt/homebrew/bin/fish", "/usr/local/bin/fish", "/usr/bin/fish"],
+        &[
+            "/opt/homebrew/bin/fish",
+            "/usr/local/bin/fish",
+            "/usr/bin/fish",
+        ],
         vec!["-i".to_string()],
     )
 }
@@ -634,7 +648,9 @@ pub(crate) fn is_safe_local_disk_path(path: &Path) -> bool {
 fn read_small_file_to_string(path: &Path) -> Option<String> {
     let file = File::open(path).ok()?;
     let mut buf = String::new();
-    file.take(MAX_GIT_FILE_BYTES).read_to_string(&mut buf).ok()?;
+    file.take(MAX_GIT_FILE_BYTES)
+        .read_to_string(&mut buf)
+        .ok()?;
     Some(buf)
 }
 
@@ -671,7 +687,11 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn write_managed_file(dir: &Path, filename: &str, content: &str) -> Result<PathBuf, String> {
+pub(crate) fn write_managed_file(
+    dir: &Path,
+    filename: &str,
+    content: &str,
+) -> Result<PathBuf, String> {
     let target_path = dir.join(filename);
     let already_current = fs::read_to_string(&target_path)
         .map(|existing| existing == content)
@@ -895,10 +915,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "dax_test_{label}_{}_{nanos}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("dax_test_{label}_{}_{nanos}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -925,7 +943,10 @@ mod tests {
             assert_eq!(profiles[0].kind, ShellKind::GitBash);
             assert_eq!(profiles[1].kind, ShellKind::PowerShell);
             assert_eq!(profiles[2].kind, ShellKind::Cmd);
-            assert!(profiles[1].available, "PowerShell should be available on Windows");
+            assert!(
+                profiles[1].available,
+                "PowerShell should be available on Windows"
+            );
             assert!(profiles[2].available, "CMD should be available on Windows");
             if profiles[0].available {
                 assert!(!is_wsl_bash(Path::new(&profiles[0].executable)));
@@ -999,7 +1020,10 @@ mod tests {
         assert_eq!(shorten_path_with_home(r"C:\", home), "C:/");
         assert_eq!(shorten_path_with_home("/c", home), "C:/");
         assert_eq!(shorten_path_with_home("/d/", home), "D:/");
-        assert_eq!(shorten_path_with_home(r"D:\work\repo", home), "D:/work/repo");
+        assert_eq!(
+            shorten_path_with_home(r"D:\work\repo", home),
+            "D:/work/repo"
+        );
         assert_eq!(
             shorten_path_with_home(r"D:\work\a\b\c\Terminal", home),
             "D:/.../c/Terminal"
@@ -1018,7 +1042,11 @@ mod tests {
         let nested = repo.join("src").join("shell");
         fs::create_dir_all(&dot_git).unwrap();
         fs::create_dir_all(&nested).unwrap();
-        fs::write(dot_git.join("HEAD"), "ref: refs/heads/feat/native-rust-terminal\n").unwrap();
+        fs::write(
+            dot_git.join("HEAD"),
+            "ref: refs/heads/feat/native-rust-terminal\n",
+        )
+        .unwrap();
 
         assert_eq!(
             detect_git_branch(&repo).as_deref(),
