@@ -10,17 +10,22 @@ permissions:
 
 jobs:
   security-audit:
-    name: RustSec Security Audit
+    name: RustSec & Supply-Chain Audit
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install cargo-audit
-        uses: taiki-e/install-action@cargo-audit
+      - name: Install cargo-audit and cargo-deny
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-audit, cargo-deny
 
       - name: Audit Cargo.lock for known vulnerabilities
         run: cargo audit
+
+      - name: Check advisories, licenses, bans, and sources
+        run: cargo deny check
 
   build-windows:
     name: Build Windows Installer (x86_64)
@@ -28,12 +33,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          components: clippy
+          components: clippy, rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
       - name: Run tests
         run: cargo test --locked
@@ -61,7 +69,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload Windows installer artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dax-windows-installer
           path: dist/daX-*-windows-x86_64-setup.exe
@@ -72,12 +80,15 @@ jobs:
     runs-on: macos-15
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          components: clippy
+          components: clippy, rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
       - name: Run tests
         run: cargo test --locked
@@ -157,7 +168,9 @@ jobs:
           </plist>
           EOF
 
-          codesign --force --deep --sign - "$APP"
+          codesign --force --sign - "$APP/Contents/MacOS/dax"
+          codesign --force --sign - "$APP"
+          codesign --verify --strict --verbose=2 "$APP"
 
           cp -R "$APP" dist/dmg-stage/daX.app
           ln -s /Applications dist/dmg-stage/Applications
@@ -169,20 +182,79 @@ jobs:
             "dist/daX-${TAG_VERSION}-macos-arm64.dmg"
 
       - name: Upload macOS DMG artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dax-macos-dmg
           path: dist/daX-*-macos-arm64.dmg
 
+  generate-sbom:
+    name: Generate CycloneDX SBOM
+    needs: [security-audit]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Install cargo-cyclonedx
+        uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
+        with:
+          tool: cargo-cyclonedx
+
+      - name: Generate CycloneDX JSON SBOM
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${TAG_NAME#v}"
+          mkdir -p dist
+          cargo cyclonedx \
+            --format json \
+            --spec-version 1.5 \
+            --target all \
+            --override-filename "daX-${TAG_VERSION}-sbom.cdx"
+          mv "daX-${TAG_VERSION}-sbom.cdx.json" "dist/daX-${TAG_VERSION}-sbom.cdx.json"
+
+      - name: Upload CycloneDX SBOM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dax-sbom
+          path: dist/daX-*-sbom.cdx.json
+
+  attest-release:
+    name: Attest Release Artifacts
+    needs: [build-windows, build-macos, generate-sbom]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            release-artifacts/daX-*-windows-x86_64-setup.exe
+            release-artifacts/daX-*-macos-arm64.dmg
+            release-artifacts/daX-*-sbom.cdx.json
+
   publish-release:
     name: Publish GitHub Release
-    needs: [build-windows, build-macos]
+    needs: [build-windows, build-macos, generate-sbom, attest-release]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - name: Download installer artifacts
-        uses: actions/download-artifact@v8
+      - name: Download release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: release-artifacts
           merge-multiple: true
@@ -197,19 +269,21 @@ jobs:
           TAG_VERSION="${TAG_NAME#v}"
           DMG="daX-${TAG_VERSION}-macos-arm64.dmg"
           SETUP="daX-${TAG_VERSION}-windows-x86_64-setup.exe"
+          SBOM="daX-${TAG_VERSION}-sbom.cdx.json"
 
           cd release-artifacts
-          sha256sum "$DMG" "$SETUP" > SHA256SUMS.txt
+          sha256sum "$DMG" "$SETUP" "$SBOM" > SHA256SUMS.txt
           CHECKSUMS="$(cat SHA256SUMS.txt)"
 
           cat > release-notes.md <<EOF
           ## daX ${TAG_NAME} Installers (macOS Apple Silicon + Windows x86_64)
 
-          Built cleanly on GitHub Actions from commit \`${COMMIT_SHA}\` after passing \`cargo test\`, \`cargo clippy\`, and \`cargo audit\` (RustSec) on both macOS and Windows.
+          Built cleanly on GitHub Actions from commit \`${COMMIT_SHA}\` after passing \`cargo fmt\`, \`cargo test\`, \`cargo clippy\`, \`cargo audit\` (RustSec), and \`cargo deny\` on macOS and Windows.
 
-          ### Installers
+          ### Assets
           - **macOS (Apple Silicon M1/M2/M3/M4):** \`${DMG}\` — open the DMG and drag **daX.app** into **Applications** (no admin password needed).
           - **Windows (x86_64):** \`${SETUP}\` — per-user installer into \`%LOCALAPPDATA%\Programs\daX\` with Start Menu shortcut and clean uninstaller (no admin privileges required).
+          - **CycloneDX SBOM (JSON):** \`${SBOM}\` — complete software bill of materials generated with \`cargo-cyclonedx\`.
 
           ### SHA-256 Verification
           \`\`\`text
@@ -218,12 +292,27 @@ jobs:
 
           - **macOS:** \`shasum -a 256 ${DMG}\`
           - **Windows (PowerShell):** \`(Get-FileHash .\\${SETUP} -Algorithm SHA256).Hash.ToLower()\`
+
+          ### Artifact Attestation Verification (SLSA Build Provenance)
+          Verify the cryptographic build provenance of any downloaded release asset with the [GitHub CLI](https://cli.github.com/):
+
+          \`\`\`sh
+          gh attestation verify "${DMG}" --repo "${GITHUB_REPOSITORY}"
+          gh attestation verify "${SETUP}" --repo "${GITHUB_REPOSITORY}"
+          gh attestation verify "${SBOM}" --repo "${GITHUB_REPOSITORY}"
+          \`\`\`
           EOF
 
           gh release create "${TAG_NAME}" \
             "$DMG" \
             "$SETUP" \
+            "$SBOM" \
             SHA256SUMS.txt \
             --repo "${GITHUB_REPOSITORY}" \
             --title "daX ${TAG_NAME}" \
-            --notes-file release-notes.md
+            --notes-file release-notes.md \
+            --draft
+
+          gh release edit "${TAG_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --draft=false
