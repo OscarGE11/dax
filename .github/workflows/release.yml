@@ -53,27 +53,6 @@ jobs:
           $ver = $env:TAG_NAME.TrimStart('v')
           New-Item -ItemType Directory -Force -Path dist | Out-Null
 
-          # Build 256x256 PNG-compressed .ico natively from assets/app_icon.png
-          $png = [System.IO.File]::ReadAllBytes((Resolve-Path "assets/app_icon.png"))
-          $ms = New-Object System.IO.MemoryStream
-          $bw = New-Object System.IO.BinaryWriter($ms)
-          $bw.Write([UInt16]0)
-          $bw.Write([UInt16]1)
-          $bw.Write([UInt16]1)
-          $bw.Write([Byte]0)
-          $bw.Write([Byte]0)
-          $bw.Write([Byte]0)
-          $bw.Write([Byte]0)
-          $bw.Write([UInt16]1)
-          $bw.Write([UInt16]32)
-          $bw.Write([UInt32]$png.Length)
-          $bw.Write([UInt32]22)
-          $bw.Write($png)
-          $bw.Flush()
-          [System.IO.File]::WriteAllBytes((Join-Path (Resolve-Path "dist") "app_icon.ico"), $ms.ToArray())
-          $bw.Dispose()
-          $ms.Dispose()
-
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
