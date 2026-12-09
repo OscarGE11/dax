@@ -4,7 +4,7 @@ export const dax = {
   tagline: 'The fast, native Rust terminal for Windows & macOS',
   pitch:
     'A GPU-rendered terminal with a built-in Powerline prompt, tabs, a Markdown viewer and zero telemetry. No OhMyPosh, no OhMyZsh, no Nerd Fonts. Just open it.',
-  version: '0.5.0',
+  version: '0.5.1',
   repo: 'https://github.com/OscarGE11/dax',
   releases: 'https://github.com/OscarGE11/dax/releases/latest',
   issues: 'https://github.com/OscarGE11/dax/issues',
@@ -17,13 +17,13 @@ export const downloads = [
   {
     os: 'macOS',
     arch: 'Apple Silicon (M1–M4)',
-    file: 'daX-0.5.0-macos-arm64.dmg',
+    file: `daX-${dax.version}-macos-arm64.dmg`,
     note: 'Drag to Applications. No admin password.',
   },
   {
     os: 'Windows',
     arch: 'x86_64',
-    file: 'daX-0.5.0-windows-x86_64-setup.exe',
+    file: `daX-${dax.version}-windows-x86_64-setup.exe`,
     note: 'Per-user install. No admin rights.',
   },
 ];

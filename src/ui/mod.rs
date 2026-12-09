@@ -133,6 +133,7 @@ pub struct DaxApp {
     profile_menu_open: bool,
     settings_open: bool,
     settings_status: Option<SettingsStatus>,
+    terminal_keyboard_events: Vec<Event>,
     viewport_interaction: ViewportInteractionState,
     default_user: String,
     ipc: Option<IpcListener>,
@@ -175,6 +176,7 @@ impl DaxApp {
             profile_menu_open: false,
             settings_open: false,
             settings_status: None,
+            terminal_keyboard_events: Vec::new(),
             viewport_interaction: ViewportInteractionState::default(),
             default_user,
             ipc,
@@ -620,6 +622,7 @@ impl DaxApp {
     }
 
     fn process_keyboard_events(&mut self, ctx: &egui::Context) {
+        let terminal_events = std::mem::take(&mut self.terminal_keyboard_events);
         if self.settings_open {
             let events = ctx.input(|i| i.events.clone());
             for event in events {
@@ -655,10 +658,9 @@ impl DaxApp {
             return;
         }
 
-        let (events, global_mods, now) =
-            ctx.input(|i| (i.events.clone(), i.modifiers, i.time));
+        let (global_mods, now) = ctx.input(|i| (i.modifiers, i.time));
 
-        for event in events {
+        for event in terminal_events {
             match event {
                 // On macOS, `Event::Copy` comes from `Cmd+C` (never `Ctrl+C`).
                 // On Windows/Linux, `egui-winit` maps both Ctrl+C and Ctrl+Shift+C to `Event::Copy`,
@@ -818,7 +820,34 @@ impl eframe::App for DaxApp {
         [0.0, 0.0, 0.0, 0.0]
     }
 
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if !self.settings_open
+            && !self.profile_menu_open
+            && self.tabs.get(self.active_tab).is_some_and(|tab| !tab.is_markdown())
+        {
+            // egui uses Tab for focus traversal and Enter/Space to click focused buttons.
+            // Route those keys through the terminal's keyboard handler before egui sees them.
+            self.terminal_keyboard_events
+                .extend(raw_input.events.extract_if(.., |event| {
+                    matches!(
+                        event,
+                        Event::Key { .. }
+                            | Event::Text(_)
+                            | Event::Copy
+                            | Event::Cut
+                            | Event::Paste(_)
+                    )
+                }));
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.update_ui(ctx);
+    }
+}
+
+impl DaxApp {
+    fn update_ui(&mut self, ctx: &egui::Context) {
         // 1. Drain IPC requests, file picker results, dropped files, PTY output, and MD watchers
         self.poll_ipc_and_picker(ctx);
         self.handle_dropped_files(ctx);
@@ -1161,6 +1190,135 @@ fn quote_dropped_path_for_shell(path: &Path, kind: ShellKind) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::App;
+
+    #[test]
+    fn terminal_typing_does_not_activate_focused_titlebar_buttons() {
+        let ctx = egui::Context::default();
+        configure_fonts(&ctx);
+        let profile = ShellProfile {
+            kind: ShellKind::PowerShell,
+            name: "Test shell".to_owned(),
+            executable: String::new(),
+            args: Vec::new(),
+            available: false,
+        };
+        let mut app = DaxApp {
+            config: AppConfig::default(),
+            config_path: PathBuf::new(),
+            profiles: Vec::new(),
+            default_profile: profile.clone(),
+            tabs: vec![Tab {
+                id: 1,
+                content: TabContent::Terminal(Box::new(TerminalTab {
+                    profile,
+                    pty: None,
+                    term: TerminalState::new(INITIAL_COLS, INITIAL_ROWS),
+                    spawn_error: None,
+                    last_input_time: 0.0,
+                    default_user: "test".to_owned(),
+                })),
+            }],
+            active_tab: 0,
+            next_tab_id: 2,
+            font_size: DEFAULT_FONT_SIZE,
+            profile_menu_open: false,
+            settings_open: false,
+            settings_status: None,
+            terminal_keyboard_events: Vec::new(),
+            viewport_interaction: ViewportInteractionState::default(),
+            default_user: "test".to_owned(),
+            ipc: None,
+            #[cfg(not(target_os = "macos"))]
+            file_picker_rx: None,
+        };
+
+        let run_frame = |app: &mut DaxApp, events| {
+            let mut input = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1120.0, 680.0),
+                )),
+                time: Some(1.0),
+                ..Default::default()
+            };
+            app.raw_input_hook(&ctx, &mut input);
+            ctx.run(input, |ctx| app.update_ui(ctx))
+        };
+        let key_press = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = run_frame(&mut app, vec![]);
+        for id in [
+            Id::new("dax_new_tab_btn"),
+            Id::new(("dax_tab_close", 1_u64)),
+            Id::new("dax_win_close"),
+        ] {
+            for key in [Key::Space, Key::Enter] {
+                assert!(ctx.read_response(id).is_some());
+                if let TabContent::Terminal(tab) = &mut app.tabs[0].content {
+                    tab.last_input_time = 0.0;
+                }
+                ctx.memory_mut(|mem| mem.request_focus(id));
+                let output = run_frame(
+                    &mut app,
+                    vec![Event::Text("cd Downloads".to_owned()), key_press(key)],
+                );
+                assert_eq!(app.tabs.len(), 1, "{key:?} activated button {id:?}");
+                assert!(output.viewport_output.values().all(|viewport| {
+                    !viewport.commands.contains(&ViewportCommand::Close)
+                }));
+                let TabContent::Terminal(tab) = &app.tabs[0].content else {
+                    panic!("Expected a terminal tab");
+                };
+                assert!(tab.last_input_time > 0.0);
+            }
+        }
+
+        let add_tab = Id::new("dax_new_tab_btn");
+        ctx.memory_mut(|mem| mem.request_focus(add_tab));
+        let _ = run_frame(&mut app, vec![key_press(Key::Tab)]);
+        assert_eq!(ctx.memory(|mem| mem.focused()), Some(add_tab));
+
+        let pos = ctx.read_response(add_tab).unwrap().rect.center();
+        for pressed in [true, false] {
+            let _ = run_frame(
+                &mut app,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_eq!(app.tabs.len(), 2);
+
+        let close_modifiers = if cfg!(target_os = "macos") {
+            egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND
+        } else {
+            egui::Modifiers::CTRL | egui::Modifiers::SHIFT | egui::Modifiers::COMMAND
+        };
+        let _ = run_frame(
+            &mut app,
+            vec![Event::Key {
+                key: Key::W,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: close_modifiers,
+            }],
+        );
+        assert_eq!(app.tabs.len(), 1);
+    }
 
     #[test]
     fn quote_dropped_path_handles_spaces_and_quotes_per_shell() {
