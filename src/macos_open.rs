@@ -148,8 +148,8 @@ mod macos_impl {
 
         type OpenUrlsFn = extern "C" fn(&AnyObject, Sel, &NSApplication, &NSArray<NSURL>);
         let imp: Imp = std::mem::transmute::<OpenUrlsFn, Imp>(application_open_urls);
-        let sel_ptr = objc2::ffi::sel_registerName(b"application:openURLs:\0".as_ptr().cast());
-        let types = b"v@:@@\0".as_ptr().cast();
+        let sel_ptr = objc2::ffi::sel_registerName(c"application:openURLs:".as_ptr());
+        let types = c"v@:@@".as_ptr();
         let _ = objc2::ffi::class_addMethod(cls_ptr, sel_ptr, Some(imp), types);
     }
 
