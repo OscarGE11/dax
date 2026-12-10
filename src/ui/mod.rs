@@ -38,6 +38,7 @@ use crate::ui::terminal_view::{show_terminal_view, ViewportInteractionState};
 use crate::ui::titlebar::{
     handle_window_edge_resize, show_titlebar, TabHeader, TabIcon, TITLEBAR_HEIGHT,
 };
+use crate::win_dwm;
 
 /// Default monospace terminal font size in logical points.
 pub const DEFAULT_FONT_SIZE: f32 = 14.5;
@@ -146,6 +147,7 @@ impl DaxApp {
     /// and either the requested Markdown file tab(s) or the initial default terminal tab.
     pub fn new(cc: &eframe::CreationContext<'_>, mut initial_files: Vec<PathBuf>) -> Self {
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        win_dwm::apply_native_window_chrome(cc);
         configure_fonts(&cc.egui_ctx);
         configure_visuals(&cc.egui_ctx);
         macos_open::set_repaint_context(cc.egui_ctx.clone());
@@ -1050,8 +1052,8 @@ impl DaxApp {
             }
         }
 
-        // 8. Subtle 1px outer border on unmaximized borderless window
-        if !is_maximized {
+        // 8. Subtle 1px outer border on unmaximized borderless window (Windows uses DWM border)
+        if !cfg!(windows) && !is_maximized {
             let fg_painter = ctx.layer_painter(LayerId::new(
                 Order::Foreground,
                 Id::new("dax_window_border"),

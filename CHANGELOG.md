@@ -5,6 +5,11 @@ All notable changes to **daX** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.2] - 2026-12-10
+
+### Fixed
+- Restored rounded window corners and subtle `#34373D` border on Windows 11 via native DWM (`DwmSetWindowAttribute` in `src/win_dwm.rs`) while keeping the OpenGL surface 100% opaque to avoid AMD/DWM transparent-framebuffer corruption.
+
 ## [0.6.1] - 2026-12-10
 
 ### Fixed
