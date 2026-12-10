@@ -20,24 +20,25 @@ fn load_app_icon() -> Option<Arc<egui::IconData>> {
 fn main() -> eframe::Result<()> {
     let launch = dax::ipc::parse_launch_args(std::env::args_os());
 
-    // Resolve CLI file paths to absolute paths before single-instance forwarding
-    let resolved_files: Vec<PathBuf> = launch
+    // Resolve CLI file and folder paths to absolute paths before single-instance forwarding
+    let resolved_paths: Vec<PathBuf> = launch
         .files
         .into_iter()
         .map(|p| dax::markdown::resolve_safe_local_path(&p).unwrap_or(p))
         .collect();
 
-    // If launching with Markdown file(s) and another daX window is already alive,
+    // If launching with file(s) or folder(s) and another daX window is already alive,
     // forward them as new tab(s) in the existing window and exit cleanly.
-    if !resolved_files.is_empty()
+    if !resolved_paths.is_empty()
         && !launch.new_window
-        && dax::ipc::try_forward_to_running_instance(&resolved_files)
+        && dax::ipc::try_forward_to_running_instance(&resolved_paths)
     {
         return Ok(());
     }
 
-    // On macOS, register our `application:openURLs:` delegate hook before starting the
-    // event loop so Finder double-click / "Open With -> daX" delivers `.md` files cleanly.
+    // On macOS, register our `application:openURLs:` delegate hook and Finder Services provider
+    // before starting the event loop so Finder double-click, "Open in daX", and `open -a daX`
+    // deliver Markdown files and folders cleanly.
     dax::macos_open::install_open_files_hook();
 
     let mut viewport = egui::ViewportBuilder::default()
@@ -60,6 +61,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "daX",
         options,
-        Box::new(move |cc| Ok(Box::new(dax::ui::DaxApp::new(cc, resolved_files)))),
+        Box::new(move |cc| Ok(Box::new(dax::ui::DaxApp::new(cc, resolved_paths)))),
     )
 }

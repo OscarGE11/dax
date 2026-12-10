@@ -10,6 +10,10 @@
   - Collapsible **Outline (TOC)** sidebar, inline **Find** (`Ctrl+F` / `Cmd+F`), live **auto-reload** on file changes, read-only **Raw** toggle, and one-click **Open terminal here** (`>_ Term`).
   - Open files via **double-click** (OS `.md`/`.markdown` viewer association), **CLI** (`dax README.md`), **Drag & Drop**, or **native file picker** (`Ctrl+O` / `Cmd+O`), automatically opening as a new tab in your existing daX window.
 - Built-in **Settings** window (`Cmd+,` on macOS, `Ctrl+,` on Windows) to choose and persist your default shell in `settings.toml`.
+- **Open folders directly in daX**:
+  - **macOS Finder:** right-click any folder → *Services → New daX Tab at Folder* (enable in *System Settings → Keyboard → Keyboard Shortcuts → Services → Files and Folders* if unchecked), drag a folder onto `daX.app`, or run `open -a daX /path/to/folder`.
+  - **Windows Explorer:** right-click any folder or folder background → **Open in daX** (registered per-user by the installer, no admin privileges required).
+  - **CLI:** run `dax /path/to/folder` (or `dax .` / `dax --cwd /path/to/folder`) to open a new terminal tab in your running daX window (`--new-window` to launch a separate window).
 - Out-of-the-box shells:
   - **macOS:** **Zsh**, **Bash**, and **Fish** via native POSIX PTY (configurable default).
   - **Windows:** **Git Bash**, **PowerShell**, and **CMD** via Windows ConPTY (configurable default).
