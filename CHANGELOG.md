@@ -5,6 +5,14 @@ All notable changes to **daX** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-10
+
+### Fixed
+- Disabled transparent OpenGL layered surfaces on Windows (`egui_glow`) to prevent AMD/DWM framebuffer corruption, freezes, and silent `swap_buffers` crashes during rapid TUI redraws.
+- Coalesced PTY repaint notifications (`AtomicBool`), bounded per-frame PTY draining (`256 KiB/frame`), and moved ConPTY stdin writes onto a dedicated non-blocking writer thread to prevent UI freezes and Win32 message-queue floods under streaming TUIs.
+- Batched contiguous TrueColor terminal text spans into a single `LayoutJob`/`Galley` per span (reusing the same `Galley` for bold) to drastically reduce per-frame draw calls during animated gradients and spinners.
+- Added a panic hook and `eframe` error logger writing diagnostics to `%LOCALAPPDATA%\dax\crash.log` (or the platform config directory) so release-mode errors are never lost silently.
+
 ## [0.6.0] - 2026-12-10
 
 ### Added

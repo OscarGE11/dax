@@ -1,10 +1,45 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #![deny(unsafe_code)]
 
+use std::backtrace::Backtrace;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
+
+fn crash_log_path() -> PathBuf {
+    dax::config::config_file_path()
+        .parent()
+        .map(|dir| dir.join("crash.log"))
+        .unwrap_or_else(|| PathBuf::from("dax-crash.log"))
+}
+
+fn append_crash_log(kind: &str, details: &str) {
+    let path = crash_log_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(file, "=== daX {kind} (unix={ts}, v{}) ===", env!("CARGO_PKG_VERSION"));
+        let _ = writeln!(file, "{details}\n");
+    }
+}
+
+fn install_panic_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let bt = Backtrace::force_capture();
+        append_crash_log("PANIC", &format!("{info}\nBacktrace:\n{bt}"));
+        default_hook(info);
+    }));
+}
 
 fn load_app_icon() -> Option<Arc<egui::IconData>> {
     let bytes = include_bytes!("../assets/app_icon.png");
@@ -18,6 +53,8 @@ fn load_app_icon() -> Option<Arc<egui::IconData>> {
 }
 
 fn main() -> eframe::Result<()> {
+    install_panic_hook();
+
     let launch = dax::ipc::parse_launch_args(std::env::args_os());
 
     // Resolve CLI file and folder paths to absolute paths before single-instance forwarding
@@ -41,10 +78,14 @@ fn main() -> eframe::Result<()> {
     // deliver Markdown files and folders cleanly.
     dax::macos_open::install_open_files_hook();
 
+    // Avoid transparent OpenGL layered surfaces on Windows: AMD/DWM OpenGL drivers can
+    // corrupt framebuffers or fail `swap_buffers` under high-FPS TUI redraws.
+    let use_transparent_surface = !cfg!(windows);
+
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("daX")
         .with_decorations(false)
-        .with_transparent(true)
+        .with_transparent(use_transparent_surface)
         .with_drag_and_drop(true)
         .with_inner_size([1120.0, 680.0])
         .with_min_inner_size([520.0, 320.0]);
@@ -58,9 +99,13 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    eframe::run_native(
+    let result = eframe::run_native(
         "daX",
         options,
         Box::new(move |cc| Ok(Box::new(dax::ui::DaxApp::new(cc, resolved_paths)))),
-    )
+    );
+    if let Err(ref err) = result {
+        append_crash_log("EFRAME_ERROR", &format!("{err}"));
+    }
+    result
 }

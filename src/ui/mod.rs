@@ -527,18 +527,22 @@ impl DaxApp {
     }
 
     fn poll_ptys(&mut self, ctx: &egui::Context) {
+        const MAX_PTY_BYTES_PER_FRAME: usize = 256 * 1024;
         let mut exited_indices = Vec::new();
+        let mut needs_more_frames = false;
         for (idx, tab) in self.tabs.iter_mut().enumerate() {
             if let TabContent::Terminal(term_tab) = &mut tab.content {
                 if let Some(pty) = &mut term_tab.pty {
-                    let bytes = pty.try_read_all();
+                    let (bytes, has_more) = pty.try_read_up_to(MAX_PTY_BYTES_PER_FRAME);
                     if !bytes.is_empty() {
                         term_tab.term.feed_bytes(&bytes);
                         for resp in term_tab.term.take_pending_responses() {
                             let _ = pty.write_bytes(&resp);
                         }
                     }
-                    if !pty.is_alive() {
+                    if has_more {
+                        needs_more_frames = true;
+                    } else if !pty.is_alive() {
                         let tail = pty.try_read_all();
                         if !tail.is_empty() {
                             term_tab.term.feed_bytes(&tail);
@@ -547,6 +551,9 @@ impl DaxApp {
                     }
                 }
             }
+        }
+        if needs_more_frames {
+            ctx.request_repaint();
         }
 
         // Close exited terminal tabs from back to front so indices stay valid
@@ -834,7 +841,11 @@ impl Drop for DaxApp {
 
 impl eframe::App for DaxApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [0.0, 0.0, 0.0, 0.0]
+        if cfg!(windows) {
+            color32(theme::BG_MAIN).to_normalized_gamma_f32()
+        } else {
+            [0.0, 0.0, 0.0, 0.0]
+        }
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -878,7 +889,7 @@ impl DaxApp {
         self.poll_markdown_watchers(ctx);
 
         let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-        let corner_radius: u8 = if is_maximized { 0 } else { 12 };
+        let corner_radius: u8 = if cfg!(windows) || is_maximized { 0 } else { 12 };
 
         // 2. Borderless window edge resizing
         let edge_resize_started = handle_window_edge_resize(ctx, is_maximized);

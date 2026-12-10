@@ -3,6 +3,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -13,22 +14,26 @@ use crate::types::ShellProfile;
 
 /// Maximum buffered PTY output bytes before draining oldest data (prevents unbounded growth).
 const MAX_PTY_BUFFER_BYTES: usize = 8 * 1024 * 1024;
+/// Bounded queue capacity for asynchronous PTY stdin writes (prevents UI deadlocks on stalled ConPTY).
+const PTY_WRITE_QUEUE_CAP: usize = 256;
 
 /// Active PTY session backed by Windows ConPTY (via `portable-pty`).
 pub struct PtySession {
     master: Option<Box<dyn MasterPty + Send>>,
-    writer: Option<Box<dyn Write + Send>>,
+    write_tx: Option<SyncSender<Vec<u8>>>,
     child: Option<Box<dyn Child + Send + Sync>>,
     buffer: Arc<Mutex<Vec<u8>>>,
+    repaint_queued: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
     reader_thread: Option<JoinHandle<()>>,
+    writer_thread: Option<JoinHandle<()>>,
 }
 
 impl PtySession {
     /// Spawn a new shell inside a native PTY (Windows ConPTY) with a dedicated reader thread.
     ///
-    /// `on_data` is invoked on every read chunk (and on EOF) so the UI can request an immediate
-    /// repaint without polling.
+    /// `on_data` is invoked with coalescing (at most once until the UI drains buffered bytes,
+    /// plus once on EOF) so high-throughput TUIs cannot flood the Win32/winit event queue.
     pub fn spawn(
         profile: &ShellProfile,
         cols: u16,
@@ -64,7 +69,7 @@ impl PtySession {
                 return Err(format!("Failed to clone PTY reader: {e}"));
             }
         };
-        let writer = match pair.master.take_writer() {
+        let mut writer = match pair.master.take_writer() {
             Ok(w) => w,
             Err(e) => {
                 let _ = child.kill();
@@ -72,10 +77,29 @@ impl PtySession {
             }
         };
 
+        let (write_tx, write_rx) = mpsc::sync_channel::<Vec<u8>>(PTY_WRITE_QUEUE_CAP);
+        let writer_thread = match thread::Builder::new()
+            .name(format!("dax-pty-writer-{}", profile.kind.short_label()))
+            .spawn(move || {
+                while let Ok(bytes) = write_rx.recv() {
+                    if writer.write_all(&bytes).is_err() || writer.flush().is_err() {
+                        break;
+                    }
+                }
+            }) {
+            Ok(handle) => handle,
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("Failed to spawn PTY writer thread: {e}"));
+            }
+        };
+
         let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let repaint_queued = Arc::new(AtomicBool::new(false));
         let alive = Arc::new(AtomicBool::new(true));
 
         let buf_clone = Arc::clone(&buffer);
+        let repaint_clone = Arc::clone(&repaint_queued);
         let alive_clone = Arc::clone(&alive);
 
         let reader_thread = match thread::Builder::new()
@@ -86,6 +110,7 @@ impl PtySession {
                     match reader.read(&mut chunk) {
                         Ok(0) => {
                             alive_clone.store(false, Ordering::SeqCst);
+                            repaint_clone.store(true, Ordering::Release);
                             on_data();
                             break;
                         }
@@ -98,11 +123,14 @@ impl PtySession {
                                     guard.drain(..excess);
                                 }
                             }
-                            on_data();
+                            if !repaint_clone.swap(true, Ordering::AcqRel) {
+                                on_data();
+                            }
                         }
                         Err(err) if err.kind() == ErrorKind::Interrupted => continue,
                         Err(_) => {
                             alive_clone.store(false, Ordering::SeqCst);
+                            repaint_clone.store(true, Ordering::Release);
                             on_data();
                             break;
                         }
@@ -111,6 +139,7 @@ impl PtySession {
             }) {
             Ok(handle) => handle,
             Err(e) => {
+                drop(write_tx);
                 let _ = child.kill();
                 return Err(format!("Failed to spawn PTY reader thread: {e}"));
             }
@@ -118,36 +147,56 @@ impl PtySession {
 
         Ok(Self {
             master: Some(pair.master),
-            writer: Some(writer),
+            write_tx: Some(write_tx),
             child: Some(child),
             buffer,
+            repaint_queued,
             alive,
             reader_thread: Some(reader_thread),
+            writer_thread: Some(writer_thread),
         })
     }
 
-    /// Write raw bytes (e.g. keyboard input or pasted text) to the PTY.
+    /// Queue raw bytes (e.g. keyboard input or pasted text) for non-blocking write to the PTY.
     pub fn write_bytes(&mut self, data: &[u8]) -> Result<(), String> {
         if data.is_empty() {
             return Ok(());
         }
-        let writer = self
-            .writer
-            .as_mut()
+        let tx = self
+            .write_tx
+            .as_ref()
             .ok_or_else(|| "PTY session is closed".to_string())?;
-        writer
-            .write_all(data)
-            .map_err(|e| format!("Failed to write to PTY: {e}"))?;
-        writer
-            .flush()
-            .map_err(|e| format!("Failed to flush PTY: {e}"))?;
-        Ok(())
+        match tx.try_send(data.to_vec()) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => Err("PTY write queue is full".to_string()),
+            Err(TrySendError::Disconnected(_)) => Err("PTY writer thread is closed".to_string()),
+        }
     }
 
     /// Non-blocking drain of all currently buffered PTY output bytes.
     pub fn try_read_all(&self) -> Vec<u8> {
         let mut guard = self.buffer.lock().unwrap_or_else(|e| e.into_inner());
+        self.repaint_queued.store(false, Ordering::Release);
         std::mem::take(&mut *guard)
+    }
+
+    /// Non-blocking bounded drain of up to `max_bytes` from the PTY output buffer.
+    /// Returns `(bytes, has_more)` so callers can keep frame times smooth under heavy bursts.
+    pub fn try_read_up_to(&self, max_bytes: usize) -> (Vec<u8>, bool) {
+        let mut guard = self.buffer.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_empty() {
+            self.repaint_queued.store(false, Ordering::Release);
+            return (Vec::new(), false);
+        }
+        let limit = max_bytes.max(1);
+        let (out, has_more) = if guard.len() <= limit {
+            (std::mem::take(&mut *guard), false)
+        } else {
+            let chunk: Vec<u8> = guard.drain(..limit).collect();
+            (chunk, true)
+        };
+        self.repaint_queued.store(has_more, Ordering::Release);
+        (out, has_more)
     }
 
     /// Resize the PTY viewport (columns x rows).
@@ -180,12 +229,13 @@ impl PtySession {
             let _ = child.try_wait();
         }
 
-        // Drop writer and master while the reader thread is still draining so Windows ConPTY's
+        // Drop writer channel and master while the reader thread is still draining so Windows ConPTY's
         // ClosePseudoConsole cannot deadlock on an undrained output pipe.
-        drop(self.writer.take());
+        drop(self.write_tx.take());
         drop(self.master.take());
 
-        // Detach the reader thread; it will exit immediately once ConPTY closes the pipe.
+        // Detach worker threads; they exit immediately once ConPTY closes the pipes.
+        let _ = self.writer_thread.take();
         let _ = self.reader_thread.take();
     }
 }

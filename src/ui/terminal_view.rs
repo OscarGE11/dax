@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, Id, PointerButton, Pos2,
-    Rect, Sense, Stroke, Vec2,
+    self, pos2, text::LayoutJob, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, Id,
+    PointerButton, Pos2, Rect, Sense, Stroke, TextFormat, Vec2,
 };
 
 use crate::term::TerminalState;
@@ -249,79 +249,88 @@ pub fn show_terminal_view(
             painter.rect_filled(rect, CornerRadius::ZERO, bg_color);
         }
 
-        // Pass 2: Batched foreground text runs & underlines
+        // Pass 2: Batched foreground text runs & underlines (single LayoutJob per styled span
+        // so TrueColor gradients like TUI shimmers don't explode into thousands of draw calls).
         let mut col = 0;
         let mut run_buf = String::with_capacity(cell_count);
+        let resolve_style = |c: &crate::types::Cell| -> (Color32, bool, bool) {
+            let fg = if c.flags.inverse {
+                color32(c.bg.unwrap_or(theme::BG_MAIN))
+            } else if c.flags.dim {
+                dim_color(c.fg)
+            } else if c.flags.bold {
+                color32(brighten_for_bold(c.fg))
+            } else {
+                color32(c.fg)
+            };
+            (fg, c.flags.bold, c.flags.underline)
+        };
+
         while col < cell_count {
             let cell = &row.cells[col];
-            if cell.ch == ' ' && !cell.flags.underline {
+            if (cell.ch == ' ' || cell.ch == '\0') && !cell.flags.underline {
                 col += 1;
                 continue;
             }
 
-            let resolve_style = |c: &crate::types::Cell| -> (Color32, bool, bool) {
-                let fg = if c.flags.inverse {
-                    color32(c.bg.unwrap_or(theme::BG_MAIN))
-                } else if c.flags.dim {
-                    dim_color(c.fg)
-                } else if c.flags.bold {
-                    color32(brighten_for_bold(c.fg))
-                } else {
-                    color32(c.fg)
-                };
-                (fg, c.flags.bold, c.flags.underline)
-            };
-
-            let (fg, bold, underline) = resolve_style(cell);
-            let run_start = col;
-            run_buf.clear();
-            run_buf.push(if cell.ch == '\0' { ' ' } else { cell.ch });
-            col += 1;
+            let span_start = col;
+            let (_, span_bold, _) = resolve_style(cell);
+            let mut job = LayoutJob::default();
+            job.wrap.max_width = f32::INFINITY;
 
             while col < cell_count {
-                let next = &row.cells[col];
-                let next_style = resolve_style(next);
-                if next_style == (fg, bold, underline) {
-                    run_buf.push(if next.ch == '\0' { ' ' } else { next.ch });
-                    col += 1;
-                } else {
+                let cur = &row.cells[col];
+                if (cur.ch == ' ' || cur.ch == '\0') && !cur.flags.underline {
                     break;
                 }
+                let (fg, bold, underline) = resolve_style(cur);
+                if bold != span_bold {
+                    break;
+                }
+
+                run_buf.clear();
+                run_buf.push(if cur.ch == '\0' { ' ' } else { cur.ch });
+                col += 1;
+
+                while col < cell_count {
+                    let next = &row.cells[col];
+                    if (next.ch == ' ' || next.ch == '\0') && !next.flags.underline {
+                        break;
+                    }
+                    let next_style = resolve_style(next);
+                    if next_style == (fg, bold, underline) {
+                        run_buf.push(if next.ch == '\0' { ' ' } else { next.ch });
+                        col += 1;
+                    } else {
+                        break;
+                    }
+                }
+
+                job.append(
+                    &run_buf,
+                    0.0,
+                    TextFormat {
+                        font_id: font_id.clone(),
+                        color: fg,
+                        underline: if underline {
+                            Stroke::new(1.0_f32, fg)
+                        } else {
+                            Stroke::NONE
+                        },
+                        ..Default::default()
+                    },
+                );
             }
 
-            // Trim trailing spaces if not underlined to keep draw calls minimal
-            let visible_len = if underline {
-                run_buf.len()
-            } else {
-                run_buf.trim_end_matches(' ').len()
-            };
-            if visible_len == 0 {
+            if job.text.is_empty() {
                 continue;
             }
-            let text_slice = &run_buf[..visible_len];
-            let run_x = row_x0 + run_start as f32 * char_width;
+            let run_x = row_x0 + span_start as f32 * char_width;
             let text_pos = pos2(run_x, row_y + text_y_pad);
-
-            painter.text(text_pos, Align2::LEFT_TOP, text_slice, font_id.clone(), fg);
-            if bold {
-                painter.text(
-                    pos2(text_pos.x + 0.55, text_pos.y),
-                    Align2::LEFT_TOP,
-                    text_slice,
-                    font_id.clone(),
-                    fg,
-                );
-            }
-            if underline {
-                let ul_y = row_y + row_height - 2.5;
-                let char_count = text_slice.chars().count();
-                painter.line_segment(
-                    [
-                        pos2(run_x, ul_y),
-                        pos2(run_x + char_count as f32 * char_width, ul_y),
-                    ],
-                    Stroke::new(1.0_f32, fg),
-                );
+            let galley = painter.layout_job(job);
+            painter.galley(text_pos, galley.clone(), Color32::WHITE);
+            if span_bold {
+                painter.galley(pos2(text_pos.x + 0.55, text_pos.y), galley, Color32::WHITE);
             }
         }
     }
