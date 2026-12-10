@@ -188,10 +188,24 @@ impl DaxApp {
             app.open_terminal_tab(&cc.egui_ctx, def_profile, None);
         } else {
             for path in initial_files {
-                app.open_markdown_tab(&cc.egui_ctx, &path);
+                app.open_external_path(&cc.egui_ctx, &path);
             }
         }
         app
+    }
+
+    /// Open a locally-delivered path (CLI, IPC, Finder Service, or `open -a daX`):
+    /// directories open as a new terminal tab in that working directory; files open
+    /// in the built-in read-only Markdown viewer.
+    fn open_external_path(&mut self, ctx: &egui::Context, path: &Path) {
+        if let Ok(resolved) = resolve_safe_local_path(path) {
+            if std::fs::metadata(&resolved).is_ok_and(|m| m.is_dir()) {
+                let profile = self.default_profile.clone();
+                self.open_terminal_tab(ctx, profile, Some(&resolved));
+                return;
+            }
+        }
+        self.open_markdown_tab(ctx, path);
     }
 
     fn toggle_settings(&mut self) {
@@ -340,22 +354,22 @@ impl DaxApp {
     }
 
     fn poll_ipc_and_picker(&mut self, ctx: &egui::Context) {
-        // 1. Drain files delivered by macOS Finder (`application:openURLs:`)
+        // 1. Drain files and folders delivered by macOS Finder (`application:openURLs:` / Services)
         let macos_incoming = macos_open::drain_opened_files();
         if !macos_incoming.is_empty() {
             for path in macos_incoming {
-                self.open_markdown_tab(ctx, &path);
+                self.open_external_path(ctx, &path);
             }
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
 
-        // 2. Drain files forwarded by secondary daX launches (single-instance double-click / CLI)
+        // 2. Drain files and folders forwarded by secondary daX launches (Explorer / CLI)
         if let Some(ipc) = &self.ipc {
             let incoming = ipc.try_recv_paths();
             if !incoming.is_empty() {
                 for path in incoming {
-                    self.open_markdown_tab(ctx, &path);
+                    self.open_external_path(ctx, &path);
                 }
                 ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -1361,6 +1375,62 @@ mod tests {
         assert_eq!(
             quote_dropped_path_for_shell(spaced, ShellKind::Bash),
             r"'C:\My Docs\o'\''brien.txt'"
+        );
+    }
+
+    #[test]
+    fn open_external_path_routes_directories_to_terminal_and_files_to_markdown() {
+        let ctx = egui::Context::default();
+        configure_fonts(&ctx);
+        let profile = ShellProfile {
+            kind: ShellKind::PowerShell,
+            name: "Test shell".to_owned(),
+            executable: String::new(),
+            args: Vec::new(),
+            available: false,
+        };
+        let mut app = DaxApp {
+            config: AppConfig::default(),
+            config_path: PathBuf::new(),
+            profiles: Vec::new(),
+            default_profile: profile,
+            tabs: Vec::new(),
+            active_tab: 0,
+            next_tab_id: 1,
+            font_size: DEFAULT_FONT_SIZE,
+            profile_menu_open: false,
+            settings_open: false,
+            settings_status: None,
+            terminal_keyboard_events: Vec::new(),
+            viewport_interaction: ViewportInteractionState::default(),
+            default_user: "test".to_owned(),
+            ipc: None,
+            #[cfg(not(target_os = "macos"))]
+            file_picker_rx: None,
+        };
+
+        let temp_dir = std::env::temp_dir();
+        app.open_external_path(&ctx, &temp_dir);
+        assert_eq!(app.tabs.len(), 1);
+        assert!(
+            !app.tabs[0].is_markdown(),
+            "Directories should open as a terminal tab"
+        );
+
+        let md_path = temp_dir.join("dax_open_external_test_nonexistent.md");
+        app.open_external_path(&ctx, &md_path);
+        assert_eq!(app.tabs.len(), 2);
+        assert!(
+            app.tabs[1].is_markdown(),
+            "Files should open as a Markdown viewer tab"
+        );
+
+        // UNC/network paths must never be opened as terminal tabs
+        app.open_external_path(&ctx, Path::new(r"\\server\share"));
+        assert_eq!(app.tabs.len(), 3);
+        assert!(
+            app.tabs[2].is_markdown(),
+            "Blocked UNC paths must not spawn a terminal tab"
         );
     }
 }

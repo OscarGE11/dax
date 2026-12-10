@@ -5,6 +5,13 @@ All notable changes to **daX** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-10
+
+### Added
+- Native folder opening across CLI (`dax <folder>`, `dax .`, `dax --cwd <folder>`, `-d <folder>`), single-instance IPC, macOS Finder, and Windows Explorer: passing a local directory opens a new terminal tab directly in that working directory instead of the Markdown viewer (reusing an open daX window unless `--new-window` is passed).
+- macOS Finder integration via `NSServices` (**New daX Tab at Folder** in right-click *Services* for folders) and `public.folder` document registration (`open -a daX <folder>` and Dock icon drag-and-drop), backed by `DaxServicesProvider` in `src/macos_open.rs`.
+- Windows Explorer per-user context menu integration (**Open in daX**) for folders and folder backgrounds in the Inno Setup installer (`HKCU`, no admin privileges required), plus normalization for drive-root Explorer arguments (`C:"` → `C:\`).
+
 ## [0.5.4] - 2026-12-09
 
 ### Fixed

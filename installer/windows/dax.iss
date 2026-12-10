@@ -2,7 +2,7 @@
 ; Styled to match the daX Graphite & Coral palette (#101113 / #191B1F / #34373D / #FF7849).
 
 #ifndef AppVersion
-  #define AppVersion "0.5.4"
+  #define AppVersion "0.6.0"
 #endif
 
 [Setup]
@@ -39,6 +39,7 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "mdassoc"; Description: "Register daX as a Markdown viewer (.md, .markdown)"; GroupDescription: "File associations:"
+Name: "contextmenu"; Description: "Add ""Open in daX"" to Windows Explorer folder context menu"; GroupDescription: "Explorer integration:"
 
 [Files]
 Source: "..\..\target\release\dax.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -71,6 +72,14 @@ Root: HKCU; Subkey: "Software\daX\Capabilities"; ValueType: string; ValueName: "
 Root: HKCU; Subkey: "Software\daX\Capabilities\FileAssociations"; ValueType: string; ValueName: ".md"; ValueData: "daX.Markdown"; Tasks: mdassoc
 Root: HKCU; Subkey: "Software\daX\Capabilities\FileAssociations"; ValueType: string; ValueName: ".markdown"; ValueData: "daX.Markdown"; Tasks: mdassoc
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "daX"; ValueData: "Software\daX\Capabilities"; Flags: uninsdeletevalue; Tasks: mdassoc
+
+; Per-user Windows Explorer folder context menu ("Open in daX", HKCU, no admin privileges required)
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\daX"; ValueType: string; ValueName: ""; ValueData: "Open in daX"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\daX"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\dax.exe,0"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\daX\command"; ValueType: string; ValueName: ""; ValueData: """{app}\dax.exe"" ""%1"""; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\daX"; ValueType: string; ValueName: ""; ValueData: "Open in daX"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\daX"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\dax.exe,0"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\daX\command"; ValueType: string; ValueName: ""; ValueData: """{app}\dax.exe"" ""%V"""; Tasks: contextmenu
 
 [Run]
 Filename: "{app}\dax.exe"; Description: "{cm:LaunchProgram,daX}"; Flags: nowait postinstall skipifsilent

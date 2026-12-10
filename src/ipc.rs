@@ -29,8 +29,8 @@ pub struct LaunchArgs {
     pub new_window: bool,
 }
 
-/// Parse CLI arguments passed to `dax` (supports `dax README.md`, `dax view README.md`,
-/// `dax --new-window a.md b.md`).
+/// Parse CLI arguments passed to `dax` (supports `dax README.md`, `dax /path/to/folder`,
+/// `dax --cwd /path/to/folder`, `dax view README.md`, `dax --new-window a.md b.md`).
 pub fn parse_launch_args<I, S>(args: I) -> LaunchArgs
 where
     I: IntoIterator<Item = S>,
@@ -62,6 +62,30 @@ where
                 i += 1;
                 continue;
             }
+            if matches!(text.as_ref(), "--cwd" | "--dir" | "-d")
+                && i + 1 < raw.len()
+                && !arg.exists()
+            {
+                let next = sanitize_launch_path(&raw[i + 1]);
+                if !next.to_string_lossy().trim().is_empty() {
+                    out.files.push(next);
+                }
+                i += 2;
+                continue;
+            }
+            if let Some(dir_val) = text
+                .strip_prefix("--cwd=")
+                .or_else(|| text.strip_prefix("--dir="))
+            {
+                if !arg.exists() {
+                    let cleaned = sanitize_launch_path(Path::new(dir_val));
+                    if !cleaned.to_string_lossy().trim().is_empty() {
+                        out.files.push(cleaned);
+                    }
+                    i += 1;
+                    continue;
+                }
+            }
             if (text == "view" || text == "open" || text == "--open")
                 && out.files.is_empty()
                 && i + 1 < raw.len()
@@ -77,12 +101,29 @@ where
         }
 
         if !text.trim().is_empty() {
-            out.files.push(arg.clone());
+            out.files.push(sanitize_launch_path(arg));
         }
         i += 1;
     }
 
     out
+}
+
+/// Normalize Explorer-mangled Windows directory arguments such as `C:"` (produced when
+/// Windows Explorer expands `"%V"` on a drive root `C:\` into `"C:\"`).
+fn sanitize_launch_path(raw: &Path) -> PathBuf {
+    let text = raw.to_string_lossy();
+    let bytes = text.as_bytes();
+    if bytes.len() == 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'"' {
+        return PathBuf::from(format!("{}:\\", bytes[0] as char));
+    }
+    if cfg!(windows) && text.ends_with('"') && !raw.exists() {
+        let trimmed = text.trim_end_matches('"');
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    raw.to_path_buf()
 }
 
 /// Active single-instance IPC listener owned by a running `DaxApp`.
@@ -405,6 +446,34 @@ mod tests {
             LaunchArgs {
                 files: vec![PathBuf::from("doc.md")],
                 new_window: true,
+            }
+        );
+        assert_eq!(
+            parse_launch_args(["dax", "--cwd", "/tmp/project"]),
+            LaunchArgs {
+                files: vec![PathBuf::from("/tmp/project")],
+                new_window: false,
+            }
+        );
+        assert_eq!(
+            parse_launch_args(["dax", "-d", "/tmp/project"]),
+            LaunchArgs {
+                files: vec![PathBuf::from("/tmp/project")],
+                new_window: false,
+            }
+        );
+        assert_eq!(
+            parse_launch_args(["dax", "--cwd=/tmp/project"]),
+            LaunchArgs {
+                files: vec![PathBuf::from("/tmp/project")],
+                new_window: false,
+            }
+        );
+        assert_eq!(
+            parse_launch_args(["dax", r#"C:""#]),
+            LaunchArgs {
+                files: vec![PathBuf::from(r"C:\")],
+                new_window: false,
             }
         );
     }
