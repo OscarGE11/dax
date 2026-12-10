@@ -27,7 +27,11 @@ fn append_crash_log(kind: &str, details: &str) {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
-        let _ = writeln!(file, "=== daX {kind} (unix={ts}, v{}) ===", env!("CARGO_PKG_VERSION"));
+        let _ = writeln!(
+            file,
+            "=== daX {kind} (unix={ts}, v{}) ===",
+            env!("CARGO_PKG_VERSION")
+        );
         let _ = writeln!(file, "{details}\n");
     }
 }
