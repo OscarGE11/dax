@@ -298,7 +298,7 @@ mod macos_impl {
         let sel_ptr = objc2::ffi::sel_registerName(c"application:openURLs:".as_ptr());
         let types = c"v@:@@".as_ptr();
         let added = objc2::ffi::class_addMethod(cls_ptr, sel_ptr, Some(imp), types);
-        if !added.as_bool() {
+        if !added {
             DELEGATE_HOOKED.store(false, Ordering::SeqCst);
         }
     }

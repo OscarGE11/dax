@@ -823,6 +823,7 @@ fn normalize_fs_path(path: &Path) -> PathBuf {
 }
 
 /// Convert `/c` or `/c/...` (MSYS drive notation) to `C:/` or `C:/...`.
+#[cfg(windows)]
 fn msys_to_windows_slash(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
     if bytes.len() >= 2 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() {
@@ -1022,17 +1023,21 @@ mod tests {
     fn shorten_path_windows_and_msys() {
         let home = Some(r"C:\Users\alice");
 
-        // Exact home directory (Windows & MSYS, case-insensitive)
+        // Exact home directory (Windows, case-insensitive)
         assert_eq!(shorten_path_with_home(r"C:\Users\alice", home), "~");
         assert_eq!(shorten_path_with_home(r"C:\Users\alice\", home), "~");
-        assert_eq!(shorten_path_with_home("/c/Users/alice", home), "~");
-        assert_eq!(shorten_path_with_home("/c/users/ALICE/", home), "~");
+        #[cfg(windows)]
+        {
+            assert_eq!(shorten_path_with_home("/c/Users/alice", home), "~");
+            assert_eq!(shorten_path_with_home("/c/users/ALICE/", home), "~");
+        }
 
         // Shallow paths under home (<=3 components total)
         assert_eq!(
             shorten_path_with_home(r"C:\Users\alice\projects", home),
             "~/projects"
         );
+        #[cfg(windows)]
         assert_eq!(
             shorten_path_with_home("/c/Users/alice/work/projects", home),
             "~/work/projects"
@@ -1043,6 +1048,7 @@ mod tests {
             shorten_path_with_home(r"C:\Users\alice\work\projects\Terminal", home),
             "~/.../projects/Terminal"
         );
+        #[cfg(windows)]
         assert_eq!(
             shorten_path_with_home("/c/Users/alice/work/projects/Terminal", home),
             "~/.../projects/Terminal"
@@ -1060,8 +1066,13 @@ mod tests {
 
         // Non-home drive paths and roots
         assert_eq!(shorten_path_with_home(r"C:\", home), "C:/");
-        assert_eq!(shorten_path_with_home("/c", home), "C:/");
-        assert_eq!(shorten_path_with_home("/d/", home), "D:/");
+        #[cfg(windows)]
+        {
+            assert_eq!(shorten_path_with_home("/c", home), "C:/");
+            assert_eq!(shorten_path_with_home("/d/", home), "D:/");
+        }
+        #[cfg(not(windows))]
+        assert_eq!(shorten_path_with_home("/d/work", home), "/d/work");
         assert_eq!(
             shorten_path_with_home(r"D:\work\repo", home),
             "D:/work/repo"

@@ -1171,7 +1171,7 @@ fn configure_fonts(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
     ];
 
-    for path in &mono_candidates {
+    for path in mono_candidates {
         if let Ok(bytes) = std::fs::read(path) {
             fonts
                 .font_data
@@ -1196,7 +1196,7 @@ fn configure_fonts(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     ];
 
-    for path in &ui_candidates {
+    for path in ui_candidates {
         if let Ok(bytes) = std::fs::read(path) {
             fonts
                 .font_data
@@ -1232,7 +1232,7 @@ fn configure_fonts(ctx: &egui::Context) {
     ];
 
     let mut bold_chain = prop_fallbacks.clone();
-    for path in &bold_candidates {
+    for path in bold_candidates {
         if let Ok(bytes) = std::fs::read(path) {
             fonts.font_data.insert(
                 "dax_ui_bold".to_owned(),
@@ -1264,7 +1264,7 @@ fn configure_fonts(ctx: &egui::Context) {
     ];
 
     let mut italic_chain = prop_fallbacks;
-    for path in &italic_candidates {
+    for path in italic_candidates {
         if let Ok(bytes) = std::fs::read(path) {
             fonts.font_data.insert(
                 "dax_ui_italic".to_owned(),

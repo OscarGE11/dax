@@ -5,6 +5,11 @@ All notable changes to **daX** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-11
+
+### Fixed
+- Fixed macOS compilation errors in `src/macos_open.rs` (`class_addMethod` returns `bool` directly) and `src/ui/mod.rs` (slice iteration in `configure_fonts`), and gated Windows-only MSYS drive-path helpers and tests with `#[cfg(windows)]`.
+
 ## [0.7.0] - 2026-12-11
 
 ### Added

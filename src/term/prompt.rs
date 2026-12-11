@@ -140,6 +140,7 @@ pub(crate) fn msys_to_windows_path(raw: &str) -> PathBuf {
     PathBuf::from(raw)
 }
 
+#[cfg(windows)]
 fn convert_msys_drive_str(raw: &str) -> Option<String> {
     let bytes = raw.as_bytes();
     if bytes.len() >= 2 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() {

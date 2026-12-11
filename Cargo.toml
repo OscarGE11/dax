@@ -1,6 +1,6 @@
 [package]
 name = "dax"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 description = "daX (dash + X) — Fast native Rust terminal emulator for Windows and macOS with built-in Powerline pill prompt"
 license = "MIT"

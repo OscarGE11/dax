@@ -1407,11 +1407,14 @@ mod tests {
 
         // Verify home shortening & MSYS conversion + pure-Rust .git/HEAD detection via helper
         let home = Some("C:\\Users\\alice");
-        assert_eq!(prompt::shorten_cwd_for_display("/c/Users/alice", home), "~");
-        assert_eq!(
-            prompt::shorten_cwd_for_display("/c/Users/alice/projects/dax", home),
-            "~/projects/dax"
-        );
+        #[cfg(windows)]
+        {
+            assert_eq!(prompt::shorten_cwd_for_display("/c/Users/alice", home), "~");
+            assert_eq!(
+                prompt::shorten_cwd_for_display("/c/Users/alice/projects/dax", home),
+                "~/projects/dax"
+            );
+        }
         assert_eq!(
             prompt::shorten_cwd_for_display("C:\\Users\\alice\\projects\\dax\\", home),
             "~/projects/dax"
