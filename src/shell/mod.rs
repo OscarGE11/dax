@@ -2,9 +2,10 @@
 
 #[cfg(windows)]
 use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::Read;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use portable_pty::CommandBuilder;
 
@@ -655,6 +656,10 @@ pub(crate) fn is_safe_local_disk_path(path: &Path) -> bool {
 }
 
 fn read_small_file_to_string(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
     let file = File::open(path).ok()?;
     let mut buf = String::new();
     file.take(MAX_GIT_FILE_BYTES)
@@ -663,38 +668,62 @@ fn read_small_file_to_string(path: &Path) -> Option<String> {
     Some(buf)
 }
 
-/// Per-user configuration and managed-hook directory for daX.
-pub fn dax_config_dir() -> PathBuf {
+/// Resolve the per-user configuration and managed-hook directory for daX.
+/// Fails closed if no per-user base directory environment variable is available
+/// (never falls back to the shared system temp root).
+pub fn dax_config_dir_checked() -> Result<PathBuf, String> {
     #[cfg(windows)]
     {
         std::env::var_os("LOCALAPPDATA")
+            .filter(|v| !v.is_empty())
             .map(|d| PathBuf::from(d).join("daX"))
-            .unwrap_or_else(std::env::temp_dir)
+            .ok_or_else(|| "LOCALAPPDATA environment variable is not set".to_string())
     }
     #[cfg(target_os = "macos")]
     {
         std::env::var_os("HOME")
+            .filter(|v| !v.is_empty())
             .map(|h| PathBuf::from(h).join("Library/Application Support/daX"))
-            .unwrap_or_else(std::env::temp_dir)
+            .ok_or_else(|| "HOME environment variable is not set".to_string())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
             .map(|d| PathBuf::from(d).join("daX"))
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config/daX")))
-            .unwrap_or_else(std::env::temp_dir)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(|h| PathBuf::from(h).join(".config/daX"))
+            })
+            .ok_or_else(|| "Neither XDG_CONFIG_HOME nor HOME is set".to_string())
     }
 }
 
+/// Per-user configuration and managed-hook directory for daX (for display/read-only paths).
+pub fn dax_config_dir() -> PathBuf {
+    dax_config_dir_checked().unwrap_or_else(|_| std::env::temp_dir().join("daX"))
+}
+
 pub(crate) fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+    let sys_tmp = std::env::temp_dir();
+    if dir == sys_tmp || dir.as_os_str().is_empty() {
+        return Err(format!(
+            "Refusing to use shared/invalid directory '{}' as private daX directory",
+            dir.display()
+        ));
+    }
     fs::create_dir_all(dir).map_err(|e| format!("Failed to create '{}': {e}", dir.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("Failed to secure directory '{}': {e}", dir.display()))?;
     }
     Ok(())
 }
+
+static MANAGED_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn write_managed_file(
     dir: &Path,
@@ -707,42 +736,45 @@ pub(crate) fn write_managed_file(
         .unwrap_or(false);
 
     if !already_current {
-        let tmp_name = format!("{filename}.{}.tmp", std::process::id());
+        let seq = MANAGED_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp_name = format!("{filename}.{}.{seq}.tmp", std::process::id());
         let tmp_path = dir.join(tmp_name);
-        fs::write(&tmp_path, content)
-            .map_err(|e| format!("Failed to write '{}': {e}", tmp_path.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+
+        let write_result = (|| -> std::io::Result<()> {
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut file = opts.open(&tmp_path)?;
+            file.write_all(content.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        })();
+
+        if let Err(e) = write_result {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("Failed to write '{}': {e}", tmp_path.display()));
         }
-        if fs::rename(&tmp_path, &target_path).is_err() {
-            // On Windows, rename fails if target already exists; fall back to replace.
-            let _ = fs::remove_file(&target_path);
-            fs::rename(&tmp_path, &target_path)
-                .or_else(|_| {
-                    let _ = fs::remove_file(&tmp_path);
-                    fs::write(&target_path, content)
-                })
-                .map_err(|e| format!("Failed to update '{}': {e}", target_path.display()))?;
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&target_path, fs::Permissions::from_mode(0o600));
+
+        if let Err(e) = fs::rename(&tmp_path, &target_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(format!("Failed to update '{}': {e}", target_path.display()));
         }
     }
     Ok(target_path)
 }
 
 fn ensure_dax_bashrc() -> Result<PathBuf, String> {
-    let base_dir = dax_config_dir();
+    let base_dir = dax_config_dir_checked()?;
     ensure_private_dir(&base_dir)?;
     write_managed_file(&base_dir, "dax_bashrc.sh", BASHRC_SCRIPT)
 }
 
 fn ensure_dax_zdotdir() -> Result<PathBuf, String> {
-    let zdotdir = dax_config_dir().join("zsh");
+    let zdotdir = dax_config_dir_checked()?.join("zsh");
     ensure_private_dir(&zdotdir)?;
     write_managed_file(&zdotdir, ".zshenv", ZSHENV_SCRIPT)?;
     write_managed_file(&zdotdir, ".zprofile", ZPROFILE_SCRIPT)?;
@@ -813,6 +845,7 @@ fn normalize_slash_path(raw: &str) -> String {
     }
 
     let mut s = trimmed.replace('\\', "/");
+    #[cfg(windows)]
     if let Some(converted) = msys_to_windows_slash(&s) {
         s = converted;
     }
@@ -1317,5 +1350,10 @@ mod tests {
         assert!(BASHRC_SCRIPT.contains("history -a"));
         assert!(ZSHRC_SCRIPT.contains("APPEND_HISTORY"));
         assert!(ZSHRC_SCRIPT.contains("INC_APPEND_HISTORY"));
+    }
+
+    #[test]
+    fn ensure_private_dir_rejects_raw_system_temp_root() {
+        assert!(ensure_private_dir(&std::env::temp_dir()).is_err());
     }
 }

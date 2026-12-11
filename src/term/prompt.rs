@@ -1,13 +1,10 @@
-//! OSC 9001 native daX prompt parsing, path normalization, and fast pure-Rust `.git/HEAD` reader.
+//! OSC 9001 native daX prompt parsing and path normalization (zero synchronous filesystem I/O).
 
-use std::fs::File;
-use std::io::Read;
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::PathBuf;
 
 use crate::types::PromptInfo;
 
 const MAX_OSC_FIELD_BYTES: usize = 256;
-const MAX_GIT_FILE_BYTES: u64 = 4096;
 
 fn sanitize_osc_text(s: &str, max_bytes: usize) -> String {
     let cleaned: String = s.chars().filter(|c| !c.is_control()).collect();
@@ -25,36 +22,11 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> String {
     s[..end].to_string()
 }
 
-/// Only allow safe local disk paths (e.g. `C:\...`), rejecting Windows UNC (`\\server\share`),
-/// verbatim (`\\?\`), and device (`\\.\`) paths to prevent outbound SMB probes and UI freezes.
-fn is_safe_local_disk_path(path: &Path) -> bool {
-    let raw = path.to_string_lossy();
-    if raw.starts_with(r"\\") || raw.starts_with("//") {
-        return false;
-    }
-    match path.components().next() {
-        Some(Component::Prefix(prefix)) => matches!(prefix.kind(), Prefix::Disk(_)),
-        Some(Component::RootDir) => !cfg!(windows),
-        _ => false,
-    }
-}
-
-fn read_small_file_to_string(path: &Path) -> Option<String> {
-    let file = File::open(path).ok()?;
-    let mut buf = String::new();
-    file.take(MAX_GIT_FILE_BYTES)
-        .read_to_string(&mut buf)
-        .ok()?;
-    Some(buf)
-}
-
 /// Parse the parameters of an OSC `9001` sequence (`params` excludes the leading `9001`).
 ///
-/// Expected payload format:
-/// `user=<u1>;cwd=<path>;ms=<num>;exit=<num>` (optional `git=<branch>`).
-/// Note that `vte` splits OSC payloads on `;`, so each `key=value` pair typically arrives as a
-/// separate slice in `params`; we also split on `;` defensively.
-pub(crate) fn parse_osc_9001(params: &[&[u8]]) -> PromptInfo {
+/// Returns `(PromptInfo, pending_git_cwd)` where `pending_git_cwd` is `Some(path)` only when
+/// no `git=` field was supplied and the caller may resolve `.git/HEAD` asynchronously off the UI thread.
+pub(crate) fn parse_osc_9001(params: &[&[u8]]) -> (PromptInfo, Option<PathBuf>) {
     let home = std::env::var("USERPROFILE")
         .ok()
         .filter(|s| !s.is_empty())
@@ -63,7 +35,10 @@ pub(crate) fn parse_osc_9001(params: &[&[u8]]) -> PromptInfo {
     parse_osc_9001_with_home(params, home.as_deref())
 }
 
-pub(crate) fn parse_osc_9001_with_home(params: &[&[u8]], home: Option<&str>) -> PromptInfo {
+pub(crate) fn parse_osc_9001_with_home(
+    params: &[&[u8]],
+    home: Option<&str>,
+) -> (PromptInfo, Option<PathBuf>) {
     let mut user: Option<String> = None;
     let mut raw_cwd: Option<String> = None;
     let mut duration_ms: u64 = 0;
@@ -141,19 +116,18 @@ pub(crate) fn parse_osc_9001_with_home(params: &[&[u8]], home: Option<&str>) -> 
         _ => ("~".to_string(), None),
     };
 
-    if git_branch.is_none() {
-        if let Some(path) = fs_path.as_deref() {
-            git_branch = read_git_branch(path);
-        }
-    }
+    let pending_git_cwd = if git_branch.is_none() { fs_path } else { None };
 
-    PromptInfo {
-        user: sanitize_osc_text(&resolved_user, MAX_OSC_FIELD_BYTES),
-        cwd: sanitize_osc_text(&display_cwd, MAX_OSC_FIELD_BYTES),
-        duration_ms,
-        exit_code,
-        git_branch: git_branch.map(|b| sanitize_osc_text(&b, MAX_OSC_FIELD_BYTES)),
-    }
+    (
+        PromptInfo {
+            user: sanitize_osc_text(&resolved_user, MAX_OSC_FIELD_BYTES),
+            cwd: sanitize_osc_text(&display_cwd, MAX_OSC_FIELD_BYTES),
+            duration_ms,
+            exit_code,
+            git_branch: git_branch.map(|b| sanitize_osc_text(&b, MAX_OSC_FIELD_BYTES)),
+        },
+        pending_git_cwd,
+    )
 }
 
 /// Convert an MSYS/Git Bash drive path such as `/c/Users/alice/dev` or `/c` into a Windows path
@@ -185,7 +159,10 @@ fn convert_msys_drive_str(raw: &str) -> Option<String> {
 /// Normalize a path string into forward-slash lowercase form for cross-style prefix matching
 /// on Windows (handling `C:\Users\Foo`, `c:/users/foo/`, and `/c/Users/Foo`).
 fn canonical_match_key(raw: &str) -> String {
+    #[cfg(windows)]
     let normalized = convert_msys_drive_str(raw).unwrap_or_else(|| raw.to_string());
+    #[cfg(not(windows))]
+    let normalized = raw.to_string();
     let mut s = normalized.replace('\\', "/").to_ascii_lowercase();
     while s.len() > 1 && s.ends_with('/') && !s.ends_with(":/") {
         s.pop();
@@ -204,7 +181,10 @@ pub(crate) fn shorten_cwd_for_display(raw: &str, home: Option<&str>) -> String {
         return strip_trailing_slash(normalized);
     }
 
+    #[cfg(windows)]
     let display_base = convert_msys_drive_str(trimmed).unwrap_or_else(|| trimmed.to_string());
+    #[cfg(not(windows))]
+    let display_base = trimmed.to_string();
 
     if let Some(home_dir) = home.filter(|h| !h.trim().is_empty()) {
         let home_key = canonical_match_key(home_dir);
@@ -287,77 +267,14 @@ fn strip_trailing_slash(mut s: String) -> String {
     s
 }
 
-/// Fast pure-Rust `.git/HEAD` reader. Walks ancestor directories starting from `start_dir`
-/// and supports both standard `.git/HEAD` directories and `.git` worktree/submodule files.
-pub(crate) fn read_git_branch(start_dir: &Path) -> Option<String> {
-    if !is_safe_local_disk_path(start_dir) {
-        return None;
-    }
-    let mut cur = start_dir;
-    for _ in 0..64 {
-        let dot_git = cur.join(".git");
-        let head_path = if dot_git.is_dir() {
-            Some(dot_git.join("HEAD"))
-        } else if dot_git.is_file() {
-            resolve_gitdir_file(&dot_git, cur).map(|gd| gd.join("HEAD"))
-        } else {
-            None
-        };
-
-        if let Some(head_path) = head_path {
-            if !is_safe_local_disk_path(&head_path) {
-                return None;
-            }
-            if let Some(content) = read_small_file_to_string(&head_path) {
-                return parse_head_content(&content);
-            }
-            return None;
-        }
-
-        cur = cur.parent()?;
-    }
-    None
+/// Delegate `.git/HEAD` resolution to the single canonical implementation in `crate::shell`.
+#[cfg(test)]
+pub(crate) fn read_git_branch(start_dir: &std::path::Path) -> Option<String> {
+    crate::shell::detect_git_branch(start_dir)
 }
 
-fn resolve_gitdir_file(dot_git_file: &Path, base_dir: &Path) -> Option<PathBuf> {
-    let content = read_small_file_to_string(dot_git_file)?;
-    let first_line = content.lines().next()?.trim();
-    let gitdir = first_line.strip_prefix("gitdir:")?.trim();
-    if gitdir.is_empty() {
-        return None;
-    }
-    let path = PathBuf::from(gitdir);
-    let resolved = if path.is_absolute() {
-        path
-    } else {
-        base_dir.join(path)
-    };
-    is_safe_local_disk_path(&resolved).then_some(resolved)
-}
-
-fn parse_head_content(content: &str) -> Option<String> {
-    let line = content.lines().next()?.trim();
-    if line.is_empty() {
-        return None;
-    }
-    if let Some(branch) = line.strip_prefix("ref: refs/heads/") {
-        let branch = branch.trim();
-        if !branch.is_empty() {
-            return Some(branch.to_string());
-        }
-    }
-    if let Some(reference) = line.strip_prefix("ref: ") {
-        let short = reference
-            .trim()
-            .strip_prefix("refs/")
-            .unwrap_or(reference.trim());
-        if !short.is_empty() {
-            return Some(short.to_string());
-        }
-    }
-    // Detached HEAD commit hash
-    if line.len() >= 7 && line.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Some(line[..7].to_string());
-    }
-    None
+/// Sanitize an asynchronously resolved git branch name before storing in `PromptInfo`.
+pub(crate) fn sanitize_git_branch(branch: &str) -> Option<String> {
+    let cleaned = sanitize_osc_text(branch.trim(), MAX_OSC_FIELD_BYTES);
+    (!cleaned.is_empty()).then_some(cleaned)
 }

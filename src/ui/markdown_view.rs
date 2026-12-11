@@ -1,10 +1,11 @@
 //! Editorial dark-themed native Markdown viewer for daX (Warp-inspired read-only preview).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 
 use eframe::egui::{
     self, pos2, text::LayoutJob, vec2, Align, Align2, Color32, ColorImage, CornerRadius,
@@ -29,6 +30,10 @@ const MAX_READING_WIDTH: f32 = 820.0;
 const WATCH_INTERVAL_SECS: f64 = 0.75;
 const RELOAD_BADGE_SECS: f64 = 2.2;
 const COPY_FEEDBACK_SECS: f64 = 1.6;
+const MAX_IMAGE_DIMENSION: u32 = 4096;
+const MAX_IMAGE_PIXELS: u64 = 16 * 1024 * 1024;
+const MAX_IMAGE_CACHE_BYTES: usize = 128 * 1024 * 1024;
+const MAX_IMAGE_CACHE_ENTRIES: usize = 64;
 
 /// Actions emitted by the Markdown viewer to the root `DaxApp`.
 #[derive(Debug, Default)]
@@ -41,7 +46,7 @@ pub struct MarkdownViewActions {
 /// Persistent state for a single open Markdown tab.
 pub struct MarkdownTabState {
     pub path: PathBuf,
-    pub doc: Option<MarkdownDocument>,
+    pub doc: Option<Arc<MarkdownDocument>>,
     pub load_error: Option<String>,
     last_modified: Option<SystemTime>,
     last_watch_check: f64,
@@ -63,7 +68,9 @@ pub struct MarkdownTabState {
     copied_raw_at: Option<f64>,
     back_history: Vec<PathBuf>,
     forward_history: Vec<PathBuf>,
-    image_cache: HashMap<PathBuf, Result<TextureHandle, String>>,
+    image_cache: HashMap<PathBuf, Result<(TextureHandle, usize), String>>,
+    image_cache_order: VecDeque<PathBuf>,
+    image_cache_bytes: usize,
     status_notice: Option<(String, f64)>,
 }
 
@@ -95,6 +102,8 @@ impl MarkdownTabState {
             back_history: Vec::new(),
             forward_history: Vec::new(),
             image_cache: HashMap::new(),
+            image_cache_order: VecDeque::new(),
+            image_cache_bytes: 0,
             status_notice: None,
         };
         state.reload_from_disk(now, false);
@@ -121,9 +130,11 @@ impl MarkdownTabState {
             Ok((resolved, content, mtime)) => {
                 self.path = resolved;
                 self.last_modified = mtime;
-                self.doc = Some(parse_markdown(&content));
+                self.doc = Some(Arc::new(parse_markdown(&content)));
                 self.load_error = None;
                 self.image_cache.clear();
+                self.image_cache_order.clear();
+                self.image_cache_bytes = 0;
                 self.recompute_search(true);
                 if is_auto {
                     self.reloaded_at = Some(now);
@@ -249,16 +260,44 @@ impl MarkdownTabState {
         img_path: &Path,
     ) -> Result<TextureHandle, String> {
         if let Some(cached) = self.image_cache.get(img_path) {
-            return cached.clone();
+            return cached
+                .as_ref()
+                .map(|(tex, _)| tex.clone())
+                .map_err(Clone::clone);
         }
         let result = load_local_texture(ctx, img_path);
-        self.image_cache
-            .insert(img_path.to_path_buf(), result.clone());
-        result
+        let new_bytes = result.as_ref().map(|(_, b)| *b).unwrap_or(0);
+
+        // Enforce aggregate resident texture memory and entry budgets per tab.
+        while self.image_cache.len() >= MAX_IMAGE_CACHE_ENTRIES
+            || (self.image_cache_bytes.saturating_add(new_bytes) > MAX_IMAGE_CACHE_BYTES
+                && !self.image_cache_order.is_empty())
+        {
+            if let Some(oldest) = self.image_cache_order.pop_front() {
+                if let Some(Ok((_, evicted_bytes))) = self.image_cache.remove(&oldest) {
+                    self.image_cache_bytes = self.image_cache_bytes.saturating_sub(evicted_bytes);
+                }
+            } else {
+                break;
+            }
+        }
+
+        let key = img_path.to_path_buf();
+        self.image_cache_bytes = self.image_cache_bytes.saturating_add(new_bytes);
+        self.image_cache_order.push_back(key.clone());
+        let out = result
+            .as_ref()
+            .map(|(tex, _)| tex.clone())
+            .map_err(Clone::clone);
+        self.image_cache.insert(key, result);
+        out
     }
 }
 
-fn load_local_texture(ctx: &egui::Context, img_path: &Path) -> Result<TextureHandle, String> {
+fn load_local_texture(
+    ctx: &egui::Context,
+    img_path: &Path,
+) -> Result<(TextureHandle, usize), String> {
     let meta = fs::metadata(img_path).map_err(|e| format!("Image unreadable: {e}"))?;
     if !meta.is_file() {
         return Err("Not a regular image file".to_owned());
@@ -274,13 +313,36 @@ fn load_local_texture(ctx: &egui::Context, img_path: &Path) -> Result<TextureHan
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err("Image exceeded 15 MB limit".to_owned());
     }
+
+    // Inspect image dimensions before full RGBA decode to prevent decompression bombs.
+    let reader = image::ImageReader::new(Cursor::new(&bytes))
+        .with_guessed_format()
+        .map_err(|e| format!("Unsupported or corrupt image: {e}"))?;
+    let (w, h) = reader
+        .into_dimensions()
+        .map_err(|e| format!("Unsupported or corrupt image: {e}"))?;
+    if w == 0 || h == 0 || w > MAX_IMAGE_DIMENSION || h > MAX_IMAGE_DIMENSION {
+        return Err(format!(
+            "Image dimensions ({w}x{h}) exceed {MAX_IMAGE_DIMENSION}px limit"
+        ));
+    }
+    let pixels = (w as u64).saturating_mul(h as u64);
+    if pixels > MAX_IMAGE_PIXELS {
+        return Err(format!("Image resolution ({w}x{h}) exceeds pixel budget"));
+    }
+
     let img = image::load_from_memory(&bytes)
         .map_err(|e| format!("Unsupported or corrupt image: {e}"))?
         .into_rgba8();
-    let (w, h) = img.dimensions();
-    let color_image = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &img.into_raw());
+    let (dw, dh) = img.dimensions();
+    let rgba_bytes = (dw as usize).saturating_mul(dh as usize).saturating_mul(4);
+    let color_image =
+        ColorImage::from_rgba_unmultiplied([dw as usize, dh as usize], &img.into_raw());
     let name = format!("dax_md_img_{}", img_path.display());
-    Ok(ctx.load_texture(name, color_image, TextureOptions::LINEAR))
+    Ok((
+        ctx.load_texture(name, color_image, TextureOptions::LINEAR),
+        rgba_bytes,
+    ))
 }
 
 fn font_body(size: f32) -> FontId {
@@ -393,7 +455,7 @@ pub fn show_markdown_view(
         return actions;
     }
 
-    let Some(doc) = state.doc.clone() else {
+    let Some(doc) = state.doc.as_ref().map(Arc::clone) else {
         return actions;
     };
 
@@ -764,11 +826,13 @@ fn show_reader_toolbar(
             path_label.on_hover_text(&full_path);
 
             // Live-reload pulse badge
-            if state
+            if let Some(remaining) = state
                 .reloaded_at
-                .is_some_and(|t| now - t < RELOAD_BADGE_SECS)
+                .map(|t| RELOAD_BADGE_SECS - (now - t))
+                .filter(|&r| r > 0.0)
             {
-                ui.ctx().request_repaint();
+                ui.ctx()
+                    .request_repaint_after(Duration::from_secs_f64(remaining));
                 Frame::NONE
                     .fill(Color32::from_rgba_unmultiplied(0x23, 0x7A, 0x63, 70))
                     .stroke(Stroke::new(1.0_f32, color32(theme::PILL_GIT_BG)))
@@ -1033,11 +1097,13 @@ fn render_raw_view(
                         .color(color32(theme::FG_MUTED)),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let copied = state
+                    let copied_rem = state
                         .copied_raw_at
-                        .is_some_and(|t| now - t < COPY_FEEDBACK_SECS);
-                    if copied {
-                        ui.ctx().request_repaint();
+                        .map(|t| COPY_FEEDBACK_SECS - (now - t))
+                        .filter(|&r| r > 0.0);
+                    let copied = copied_rem.is_some();
+                    if let Some(rem) = copied_rem {
+                        ui.ctx().request_repaint_after(Duration::from_secs_f64(rem));
                     }
                     let label = if copied { "Copied ✓" } else { "Copy all" };
                     if toolbar_pill_button(ui, label, copied, false).clicked() {
@@ -1235,11 +1301,14 @@ fn render_block(
                         color32(theme::FG_MUTED),
                     );
 
-                    let copied = state
+                    let copied_rem = state
                         .copied_block_feedback
-                        .is_some_and(|(idx, ts)| idx == block_idx && now - ts < COPY_FEEDBACK_SECS);
-                    if copied {
-                        ui.ctx().request_repaint();
+                        .filter(|(idx, _)| *idx == block_idx)
+                        .map(|(_, ts)| COPY_FEEDBACK_SECS - (now - ts))
+                        .filter(|&r| r > 0.0);
+                    let copied = copied_rem.is_some();
+                    if let Some(rem) = copied_rem {
+                        ui.ctx().request_repaint_after(Duration::from_secs_f64(rem));
                     }
                     let copy_label = if copied { "Copied ✓" } else { "Copy" };
                     let btn_w = if copied { 68.0 } else { 50.0 };

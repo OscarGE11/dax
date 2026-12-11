@@ -190,7 +190,7 @@ impl Default for Cell {
 #[derive(Debug, Clone)]
 pub struct TerminalRow {
     pub cells: Vec<Cell>,
-    pub prompt: Option<PromptInfo>,
+    pub prompt: Option<Box<PromptInfo>>,
 }
 
 impl TerminalRow {

@@ -200,26 +200,28 @@ mod macos_impl {
         _app: &NSApplication,
         urls: &NSArray<NSURL>,
     ) {
-        let mut collected = Vec::new();
-        for idx in 0..urls.len() {
-            let Some(url) = urls.get(idx) else {
-                continue;
-            };
-            // SAFETY: `NSURL::isFileURL` is a read-only Foundation getter on a valid `NSURL`.
-            let is_file = unsafe { url.isFileURL() };
-            if !is_file {
-                continue;
-            }
-            // SAFETY: `NSURL::path` is a read-only Foundation getter returning an optional `NSString`.
-            if let Some(ns_path) = unsafe { url.path() } {
-                let s = ns_path.to_string();
-                if !s.is_empty() {
-                    collected.push(PathBuf::from(s));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut collected = Vec::new();
+            for idx in 0..urls.len() {
+                let Some(url) = urls.get(idx) else {
+                    continue;
+                };
+                // SAFETY: `NSURL::isFileURL` is a read-only Foundation getter on a valid `NSURL`.
+                let is_file = unsafe { url.isFileURL() };
+                if !is_file {
+                    continue;
+                }
+                // SAFETY: `NSURL::path` is a read-only Foundation getter returning an optional `NSString`.
+                if let Some(ns_path) = unsafe { url.path() } {
+                    let s = ns_path.to_string();
+                    if !s.is_empty() {
+                        collected.push(PathBuf::from(s));
+                    }
                 }
             }
-        }
 
-        queue_paths_and_wake(collected);
+            queue_paths_and_wake(collected);
+        }));
     }
 
     /// Register `DaxServicesProvider` as `NSApplication.servicesProvider` once on the main thread.
@@ -295,7 +297,10 @@ mod macos_impl {
         // is non-null and refers to the Objective-C delegate class.
         let sel_ptr = objc2::ffi::sel_registerName(c"application:openURLs:".as_ptr());
         let types = c"v@:@@".as_ptr();
-        let _ = objc2::ffi::class_addMethod(cls_ptr, sel_ptr, Some(imp), types);
+        let added = objc2::ffi::class_addMethod(cls_ptr, sel_ptr, Some(imp), types);
+        if !added.as_bool() {
+            DELEGATE_HOOKED.store(false, Ordering::SeqCst);
+        }
     }
 
     pub fn install_open_files_hook() {

@@ -6,7 +6,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::shell::{dax_config_dir, ensure_private_dir, write_managed_file};
+use crate::shell::{
+    dax_config_dir, dax_config_dir_checked, ensure_private_dir, write_managed_file,
+};
 use crate::types::ShellKind;
 
 const SETTINGS_FILENAME: &str = "settings.toml";
@@ -46,7 +48,7 @@ impl AppConfig {
 
     /// Atomically persist settings to the default per-user `settings.toml` with private permissions.
     pub fn save(&self) -> Result<PathBuf, String> {
-        let dir = dax_config_dir();
+        let dir = dax_config_dir_checked()?;
         ensure_private_dir(&dir)?;
         write_managed_file(&dir, SETTINGS_FILENAME, &self.serialize())
     }

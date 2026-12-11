@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::shell::{dax_config_dir, ensure_private_dir};
+use crate::shell::{dax_config_dir_checked, ensure_private_dir};
 
 const ALIVE_FILE: &str = "instance.alive";
 const ALIVE_STALE_MS: u128 = 3_500;
@@ -138,15 +138,25 @@ pub struct IpcListener {
 impl IpcListener {
     /// Start listening for forwarded open-file requests in `<dax_config_dir>/ipc`.
     pub fn start(on_message: impl Fn() + Send + 'static) -> Option<Self> {
-        let ipc_dir = dax_config_dir().join("ipc");
+        let ipc_dir = dax_config_dir_checked().ok()?.join("ipc");
         Self::start_in_dir(ipc_dir, on_message)
     }
 
     /// Start listening in an explicit IPC directory (used for testing).
     pub fn start_in_dir(ipc_dir: PathBuf, on_message: impl Fn() + Send + 'static) -> Option<Self> {
+        Self::start_in_dir_with_pid(ipc_dir, std::process::id(), on_message)
+    }
+
+    fn start_in_dir_with_pid(
+        ipc_dir: PathBuf,
+        pid: u32,
+        on_message: impl Fn() + Send + 'static,
+    ) -> Option<Self> {
         ensure_private_dir(&ipc_dir).ok()?;
-        let pid = std::process::id();
-        let _ = write_heartbeat(&ipc_dir, pid);
+        let alive_path = ipc_dir.join(ALIVE_FILE);
+        if !another_live_owner(&alive_path, pid) {
+            let _ = write_heartbeat(&ipc_dir, pid);
+        }
 
         let (tx, rx) = mpsc::channel::<Vec<PathBuf>>();
         let stop = Arc::new(AtomicBool::new(false));
@@ -156,9 +166,19 @@ impl IpcListener {
         let handle = thread::Builder::new()
             .name("dax-ipc".to_owned())
             .spawn(move || {
+                let alive_bg = dir_bg.join(ALIVE_FILE);
                 let mut last_beat = Instant::now();
                 while !stop_bg.load(Ordering::Relaxed) {
-                    if last_beat.elapsed() >= HEARTBEAT_INTERVAL {
+                    // Only the elected primary listener (no other live PID owning `instance.alive`)
+                    // writes heartbeats and consumes `.req` files, preventing `--new-window` races.
+                    if another_live_owner(&alive_bg, pid) {
+                        thread::sleep(POLL_INTERVAL);
+                        continue;
+                    }
+
+                    if last_beat.elapsed() >= HEARTBEAT_INTERVAL
+                        || read_heartbeat(&alive_bg).is_none_or(|(owner, _)| owner != pid)
+                    {
                         let _ = write_heartbeat(&dir_bg, pid);
                         last_beat = Instant::now();
                     }
@@ -174,8 +194,10 @@ impl IpcListener {
                     }
                     // Removing `.req` acts as the acknowledgment to the secondary process,
                     // so only delete after queuing `batch` and notifying the listener.
-                    for req_path in req_files {
-                        let _ = fs::remove_file(&req_path);
+                    if !disconnected {
+                        for req_path in req_files {
+                            let _ = fs::remove_file(&req_path);
+                        }
                     }
                     if disconnected {
                         break;
@@ -229,7 +251,10 @@ pub fn try_forward_to_running_instance(paths: &[PathBuf]) -> bool {
     if paths.is_empty() {
         return false;
     }
-    let ipc_dir = dax_config_dir().join("ipc");
+    let Ok(base) = dax_config_dir_checked() else {
+        return false;
+    };
+    let ipc_dir = base.join("ipc");
     try_forward_in_dir(&ipc_dir, paths)
 }
 
@@ -267,7 +292,7 @@ pub fn try_forward_in_dir(ipc_dir: &Path, paths: &[PathBuf]) -> bool {
             payload.push('\n');
         }
     }
-    if payload.is_empty() {
+    if payload.is_empty() || payload.len() as u64 > MAX_REQ_BYTES {
         return false;
     }
 
@@ -300,18 +325,21 @@ fn epoch_millis() -> u128 {
         .unwrap_or(0)
 }
 
+fn another_live_owner(alive_path: &Path, my_pid: u32) -> bool {
+    let Some((owner_pid, ts_ms)) = read_heartbeat(alive_path) else {
+        return false;
+    };
+    owner_pid != my_pid && epoch_millis().saturating_sub(ts_ms) <= ALIVE_STALE_MS
+}
+
 fn write_heartbeat(ipc_dir: &Path, pid: u32) -> Result<(), String> {
     let tmp = ipc_dir.join(format!(".instance.{pid}.tmp"));
     let target = ipc_dir.join(ALIVE_FILE);
     let content = format!("pid={pid}\nts={}\n", epoch_millis());
     fs::write(&tmp, content.as_bytes()).map_err(|e| e.to_string())?;
-    if fs::rename(&tmp, &target).is_err() {
-        // Windows rename fails if target exists in some cases; remove & retry or write directly
-        let _ = fs::remove_file(&target);
-        if fs::rename(&tmp, &target).is_err() {
-            let _ = fs::remove_file(&tmp);
-            fs::write(&target, content.as_bytes()).map_err(|e| e.to_string())?;
-        }
+    if let Err(e) = fs::rename(&tmp, &target) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
     }
     Ok(())
 }
@@ -393,13 +421,15 @@ mod tests {
         let dir = unique_ipc_dir("roundtrip");
         let woke = Arc::new(AtomicBool::new(false));
         let woke_bg = Arc::clone(&woke);
-        let listener = IpcListener::start_in_dir(dir.clone(), move || {
-            woke_bg.store(true, Ordering::SeqCst);
-        })
+        // Simulate another PID owning the listener so `try_forward_in_dir` does not treat it as self
+        let listener = IpcListener::start_in_dir_with_pid(
+            dir.clone(),
+            std::process::id().wrapping_add(1),
+            move || {
+                woke_bg.store(true, Ordering::SeqCst);
+            },
+        )
         .expect("listener should start");
-
-        // Simulate another PID owning the heartbeat so `try_forward_in_dir` does not treat it as self
-        write_heartbeat(&dir, std::process::id().wrapping_add(1)).unwrap();
 
         let target = PathBuf::from(r"C:\docs\README.md");
         assert!(try_forward_in_dir(&dir, std::slice::from_ref(&target)));
@@ -407,6 +437,23 @@ mod tests {
         let received = listener.try_recv_paths();
         assert_eq!(received, vec![target]);
         assert!(woke.load(Ordering::SeqCst));
+
+        drop(listener);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sender_rejects_oversized_payload_without_false_ack() {
+        let dir = unique_ipc_dir("oversized_send");
+        let listener = IpcListener::start_in_dir_with_pid(
+            dir.clone(),
+            std::process::id().wrapping_add(1),
+            || {},
+        )
+        .expect("listener should start");
+
+        let huge_path = PathBuf::from("a".repeat((MAX_REQ_BYTES as usize) + 128));
+        assert!(!try_forward_in_dir(&dir, &[huge_path]));
 
         drop(listener);
         let _ = fs::remove_dir_all(&dir);

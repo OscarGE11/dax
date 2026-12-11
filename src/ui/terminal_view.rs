@@ -180,7 +180,7 @@ pub fn show_terminal_view(
         let row_y = grid_origin.y + vis_row as f32 * row_height;
         let buf_line = start_line + vis_row;
 
-        let x_offset = if let Some(prompt_info) = &row.prompt {
+        let x_offset = if let Some(prompt_info) = row.prompt.as_deref() {
             let pills_w = paint_prompt_pills(
                 &painter,
                 pos2(grid_origin.x, row_y),
@@ -253,7 +253,7 @@ pub fn show_terminal_view(
         // so TrueColor gradients like TUI shimmers don't explode into thousands of draw calls).
         let mut col = 0;
         let mut run_buf = String::with_capacity(cell_count);
-        let resolve_style = |c: &crate::types::Cell| -> (Color32, bool, bool) {
+        let resolve_style = |c: &crate::types::Cell| -> (Color32, bool, bool, bool) {
             let fg = if c.flags.inverse {
                 color32(c.bg.unwrap_or(theme::BG_MAIN))
             } else if c.flags.dim {
@@ -263,7 +263,7 @@ pub fn show_terminal_view(
             } else {
                 color32(c.fg)
             };
-            (fg, c.flags.bold, c.flags.underline)
+            (fg, c.flags.bold, c.flags.italic, c.flags.underline)
         };
 
         while col < cell_count {
@@ -274,7 +274,7 @@ pub fn show_terminal_view(
             }
 
             let span_start = col;
-            let (_, span_bold, _) = resolve_style(cell);
+            let (_, span_bold, _, _) = resolve_style(cell);
             let mut job = LayoutJob::default();
             job.wrap.max_width = f32::INFINITY;
 
@@ -283,7 +283,7 @@ pub fn show_terminal_view(
                 if (cur.ch == ' ' || cur.ch == '\0') && !cur.flags.underline {
                     break;
                 }
-                let (fg, bold, underline) = resolve_style(cur);
+                let (fg, bold, italic, underline) = resolve_style(cur);
                 if bold != span_bold {
                     break;
                 }
@@ -298,7 +298,7 @@ pub fn show_terminal_view(
                         break;
                     }
                     let next_style = resolve_style(next);
-                    if next_style == (fg, bold, underline) {
+                    if next_style == (fg, bold, italic, underline) {
                         run_buf.push(if next.ch == '\0' { ' ' } else { next.ch });
                         col += 1;
                     } else {
@@ -312,6 +312,7 @@ pub fn show_terminal_view(
                     TextFormat {
                         font_id: font_id.clone(),
                         color: fg,
+                        italics: italic,
                         underline: if underline {
                             Stroke::new(1.0_f32, fg)
                         } else {

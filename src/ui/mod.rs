@@ -9,8 +9,7 @@ pub mod terminal_view;
 pub mod titlebar;
 
 use std::path::{Path, PathBuf};
-#[cfg(not(target_os = "macos"))]
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,7 +23,7 @@ use crate::ipc::IpcListener;
 use crate::macos_open;
 use crate::markdown::{is_markdown_path, resolve_safe_local_path};
 use crate::pty::PtySession;
-use crate::shell::{discover_profiles, resolve_default_profile};
+use crate::shell::{detect_git_branch, discover_profiles, resolve_default_profile};
 use crate::term::TerminalState;
 use crate::types::{theme, ShellKind, ShellProfile};
 use crate::ui::input::{
@@ -138,6 +137,8 @@ pub struct DaxApp {
     viewport_interaction: ViewportInteractionState,
     default_user: String,
     ipc: Option<IpcListener>,
+    git_lookup_tx: Option<SyncSender<(u64, u64, PathBuf)>>,
+    git_lookup_rx: Option<Receiver<(u64, u64, Option<String>)>>,
     #[cfg(not(target_os = "macos"))]
     file_picker_rx: Option<Receiver<Vec<PathBuf>>>,
 }
@@ -166,6 +167,28 @@ impl DaxApp {
             ipc_ctx.request_repaint();
         });
 
+        // Single background worker for asynchronous `.git/HEAD` resolution so untrusted
+        // OSC 9001 sequences or slow mounts can never block the UI thread.
+        let (git_lookup_tx, git_lookup_rx) = {
+            let (req_tx, req_rx) = mpsc::sync_channel::<(u64, u64, PathBuf)>(16);
+            let (res_tx, res_rx) = mpsc::channel::<(u64, u64, Option<String>)>();
+            let git_ctx = cc.egui_ctx.clone();
+            match std::thread::Builder::new()
+                .name("dax-git-branch".to_owned())
+                .spawn(move || {
+                    while let Ok((tab_id, gen, cwd)) = req_rx.recv() {
+                        let branch = detect_git_branch(&cwd);
+                        if res_tx.send((tab_id, gen, branch)).is_err() {
+                            break;
+                        }
+                        git_ctx.request_repaint();
+                    }
+                }) {
+                Ok(_) => (Some(req_tx), Some(res_rx)),
+                Err(_) => (None, None),
+            }
+        };
+
         let mut app = Self {
             config,
             config_path,
@@ -182,6 +205,8 @@ impl DaxApp {
             viewport_interaction: ViewportInteractionState::default(),
             default_user,
             ipc,
+            git_lookup_tx,
+            git_lookup_rx,
             #[cfg(not(target_os = "macos"))]
             file_picker_rx: None,
         };
@@ -532,7 +557,9 @@ impl DaxApp {
         const MAX_PTY_BYTES_PER_FRAME: usize = 256 * 1024;
         let mut exited_indices = Vec::new();
         let mut needs_more_frames = false;
+        let mut git_requests: Vec<(u64, u64, PathBuf)> = Vec::new();
         for (idx, tab) in self.tabs.iter_mut().enumerate() {
+            let tab_id = tab.id;
             if let TabContent::Terminal(term_tab) = &mut tab.content {
                 if let Some(pty) = &mut term_tab.pty {
                     let (bytes, has_more) = pty.try_read_up_to(MAX_PTY_BYTES_PER_FRAME);
@@ -540,6 +567,9 @@ impl DaxApp {
                         term_tab.term.feed_bytes(&bytes);
                         for resp in term_tab.term.take_pending_responses() {
                             let _ = pty.write_bytes(&resp);
+                        }
+                        if let Some((gen, cwd)) = term_tab.term.take_pending_git_lookup() {
+                            git_requests.push((tab_id, gen, cwd));
                         }
                     }
                     if has_more {
@@ -551,6 +581,22 @@ impl DaxApp {
                         }
                         exited_indices.push(idx);
                     }
+                }
+            }
+        }
+        if let Some(tx) = &self.git_lookup_tx {
+            for req in git_requests {
+                let _ = tx.try_send(req);
+            }
+        }
+        if let Some(rx) = &self.git_lookup_rx {
+            while let Ok((tab_id, gen, branch)) = rx.try_recv() {
+                if let Some(Tab {
+                    content: TabContent::Terminal(term_tab),
+                    ..
+                }) = self.tabs.iter_mut().find(|t| t.id == tab_id)
+                {
+                    term_tab.term.apply_git_branch(gen, branch);
                 }
             }
         }
@@ -966,6 +1012,7 @@ impl DaxApp {
         // 5. Active tab viewport (Terminal or Markdown viewer)
         let allow_pointer = !edge_resize_started && !self.profile_menu_open && !self.settings_open;
         let mut paste_requested = false;
+        let mut resized_terminal_dims: Option<(usize, usize)> = None;
         let mut md_actions = markdown_view::MarkdownViewActions::default();
 
         egui::CentralPanel::default()
@@ -991,6 +1038,7 @@ impl DaxApp {
                             );
 
                             if let Some((cols, rows)) = view_out.resized_to {
+                                resized_terminal_dims = Some((cols, rows));
                                 if let Some(pty) = &mut term_tab.pty {
                                     let _ = pty.resize(cols as u16, rows as u16);
                                 }
@@ -1010,6 +1058,23 @@ impl DaxApp {
                     }
                 }
             });
+
+        // Keep inactive terminal tabs synchronized with the current viewport dimensions.
+        if let Some((cols, rows)) = resized_terminal_dims {
+            for (idx, tab) in self.tabs.iter_mut().enumerate() {
+                if idx == self.active_tab {
+                    continue;
+                }
+                if let TabContent::Terminal(term_tab) = &mut tab.content {
+                    if term_tab.term.cols() != cols || term_tab.term.rows() != rows {
+                        term_tab.term.resize(cols, rows);
+                        if let Some(pty) = &mut term_tab.pty {
+                            let _ = pty.resize(cols as u16, rows as u16);
+                        }
+                    }
+                }
+            }
+        }
 
         if paste_requested {
             let now = ctx.input(|i| i.time);
@@ -1073,11 +1138,16 @@ fn configure_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 
     #[cfg(windows)]
-    let mono_candidates: &[&str] = &[
-        r"C:\Windows\Fonts\CascadiaMono.ttf",
-        r"C:\Windows\Fonts\CascadiaCode.ttf",
-        r"C:\Windows\Fonts\consola.ttf",
-    ];
+    let win_fonts_dir = std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+        .join("Fonts");
+
+    #[cfg(windows)]
+    let mono_candidates: Vec<PathBuf> = ["CascadiaMono.ttf", "CascadiaCode.ttf", "consola.ttf"]
+        .iter()
+        .map(|f| win_fonts_dir.join(f))
+        .collect();
     #[cfg(target_os = "macos")]
     let mono_candidates: &[&str] = &[
         "/System/Library/Fonts/SFNSMono.ttf",
@@ -1092,7 +1162,7 @@ fn configure_fonts(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
     ];
 
-    for path in mono_candidates {
+    for path in &mono_candidates {
         if let Ok(bytes) = std::fs::read(path) {
             fonts
                 .font_data
@@ -1105,7 +1175,7 @@ fn configure_fonts(ctx: &egui::Context) {
     }
 
     #[cfg(windows)]
-    let ui_candidates: &[&str] = &[r"C:\Windows\Fonts\segoeui.ttf"];
+    let ui_candidates: Vec<PathBuf> = vec![win_fonts_dir.join("segoeui.ttf")];
     #[cfg(target_os = "macos")]
     let ui_candidates: &[&str] = &[
         "/System/Library/Fonts/SFNS.ttf",
@@ -1117,7 +1187,7 @@ fn configure_fonts(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     ];
 
-    for path in ui_candidates {
+    for path in &ui_candidates {
         if let Ok(bytes) = std::fs::read(path) {
             fonts
                 .font_data
@@ -1137,10 +1207,10 @@ fn configure_fonts(ctx: &egui::Context) {
 
     // Bold proportional family for Markdown headings & **strong** spans
     #[cfg(windows)]
-    let bold_candidates: &[&str] = &[
-        r"C:\Windows\Fonts\segoeuib.ttf",
-        r"C:\Windows\Fonts\arialbd.ttf",
-    ];
+    let bold_candidates: Vec<PathBuf> = ["segoeuib.ttf", "arialbd.ttf"]
+        .iter()
+        .map(|f| win_fonts_dir.join(f))
+        .collect();
     #[cfg(target_os = "macos")]
     let bold_candidates: &[&str] = &[
         "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
@@ -1153,7 +1223,7 @@ fn configure_fonts(ctx: &egui::Context) {
     ];
 
     let mut bold_chain = prop_fallbacks.clone();
-    for path in bold_candidates {
+    for path in &bold_candidates {
         if let Ok(bytes) = std::fs::read(path) {
             fonts.font_data.insert(
                 "dax_ui_bold".to_owned(),
@@ -1169,10 +1239,10 @@ fn configure_fonts(ctx: &egui::Context) {
 
     // Italic proportional family for Markdown *emphasis* spans
     #[cfg(windows)]
-    let italic_candidates: &[&str] = &[
-        r"C:\Windows\Fonts\segoeuii.ttf",
-        r"C:\Windows\Fonts\ariali.ttf",
-    ];
+    let italic_candidates: Vec<PathBuf> = ["segoeuii.ttf", "ariali.ttf"]
+        .iter()
+        .map(|f| win_fonts_dir.join(f))
+        .collect();
     #[cfg(target_os = "macos")]
     let italic_candidates: &[&str] = &[
         "/System/Library/Fonts/Supplemental/Arial Italic.ttf",
@@ -1185,7 +1255,7 @@ fn configure_fonts(ctx: &egui::Context) {
     ];
 
     let mut italic_chain = prop_fallbacks;
-    for path in italic_candidates {
+    for path in &italic_candidates {
         if let Ok(bytes) = std::fs::read(path) {
             fonts.font_data.insert(
                 "dax_ui_italic".to_owned(),
@@ -1212,24 +1282,35 @@ fn configure_visuals(ctx: &egui::Context) {
 }
 
 /// Safely quote a local path dropped onto a terminal tab according to the active shell.
+/// Strips control characters (such as `\r`, `\n`, `\0`, `ESC`) so dropped filenames can never
+/// inject commands or break out of quoting.
 fn quote_dropped_path_for_shell(path: &Path, kind: ShellKind) -> String {
-    let raw = path.to_string_lossy();
-    let needs_quotes = raw.is_empty()
-        || raw.chars().any(|c| {
-            c.is_whitespace()
-                || matches!(
-                    c,
-                    '\'' | '"' | '$' | '`' | '&' | '|' | ';' | '(' | ')' | '<' | '>'
-                )
-        });
+    let sanitized: String = path
+        .to_string_lossy()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let is_safe_unquoted = |c: char| match kind {
+        ShellKind::PowerShell | ShellKind::Cmd => {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':' | '\\')
+        }
+        ShellKind::GitBash | ShellKind::Bash | ShellKind::Zsh | ShellKind::Fish => {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':')
+        }
+    };
+    let needs_quotes = sanitized.is_empty() || !sanitized.chars().all(is_safe_unquoted);
     if !needs_quotes {
-        return raw.into_owned();
+        return sanitized;
     }
     match kind {
-        ShellKind::PowerShell => format!("'{}'", raw.replace('\'', "''")),
-        ShellKind::Cmd => format!("\"{}\"", raw.replace('"', "\"\"")),
+        ShellKind::PowerShell => format!("'{}'", sanitized.replace('\'', "''")),
+        ShellKind::Cmd => {
+            // Double quotes in cmd.exe do not prevent `%VAR%` expansion; strip `"` and double `%`.
+            let safe = sanitized.replace('"', "").replace('%', "%%");
+            format!("\"{safe}\"")
+        }
         ShellKind::GitBash | ShellKind::Bash | ShellKind::Zsh | ShellKind::Fish => {
-            format!("'{}'", raw.replace('\'', "'\\''"))
+            format!("'{}'", sanitized.replace('\'', "'\\''"))
         }
     }
 }
@@ -1276,6 +1357,8 @@ mod tests {
             viewport_interaction: ViewportInteractionState::default(),
             default_user: "test".to_owned(),
             ipc: None,
+            git_lookup_tx: None,
+            git_lookup_rx: None,
             #[cfg(not(target_os = "macos"))]
             file_picker_rx: None,
         };
@@ -1389,6 +1472,21 @@ mod tests {
             quote_dropped_path_for_shell(spaced, ShellKind::Bash),
             r"'C:\My Docs\o'\''brien.txt'"
         );
+
+        // Control chars are stripped, `%` is escaped in Cmd, and globs/backslashes are quoted
+        let tricky = Path::new("dir/%COMSPEC%\nfile*.txt");
+        assert_eq!(
+            quote_dropped_path_for_shell(tricky, ShellKind::Cmd),
+            r#""dir/%%COMSPEC%%file*.txt""#
+        );
+        assert_eq!(
+            quote_dropped_path_for_shell(tricky, ShellKind::Bash),
+            "'dir/%COMSPEC%file*.txt'"
+        );
+        assert_eq!(
+            quote_dropped_path_for_shell(tricky, ShellKind::PowerShell),
+            "'dir/%COMSPEC%file*.txt'"
+        );
     }
 
     #[test]
@@ -1418,6 +1516,8 @@ mod tests {
             viewport_interaction: ViewportInteractionState::default(),
             default_user: "test".to_owned(),
             ipc: None,
+            git_lookup_tx: None,
+            git_lookup_rx: None,
             #[cfg(not(target_os = "macos"))]
             file_picker_rx: None,
         };

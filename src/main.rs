@@ -17,16 +17,26 @@ fn crash_log_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("dax-crash.log"))
 }
 
+const MAX_CRASH_LOG_BYTES: u64 = 512 * 1024;
+
 fn append_crash_log(kind: &str, details: &str) {
     let path = crash_log_path();
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
+    let truncate = fs::metadata(&path).is_ok_and(|m| m.len() > MAX_CRASH_LOG_BYTES);
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
+    let mut opts = OpenOptions::new();
+    opts.create(true);
+    if truncate {
+        opts.write(true).truncate(true);
+    } else {
+        opts.append(true);
+    }
+    if let Ok(mut file) = opts.open(&path) {
         let _ = writeln!(
             file,
             "=== daX {kind} (unix={ts}, v{}) ===",

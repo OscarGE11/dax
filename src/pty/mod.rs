@@ -1,5 +1,6 @@
 //! PTY (ConPTY) session management.
 
+use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +23,7 @@ pub struct PtySession {
     master: Option<Box<dyn MasterPty + Send>>,
     write_tx: Option<SyncSender<Vec<u8>>>,
     child: Option<Box<dyn Child + Send + Sync>>,
-    buffer: Arc<Mutex<Vec<u8>>>,
+    buffer: Arc<Mutex<VecDeque<u8>>>,
     repaint_queued: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
     reader_thread: Option<JoinHandle<()>>,
@@ -65,14 +66,14 @@ impl PtySession {
         let mut reader = match pair.master.try_clone_reader() {
             Ok(r) => r,
             Err(e) => {
-                let _ = child.kill();
+                reap_child_blocking(&mut child);
                 return Err(format!("Failed to clone PTY reader: {e}"));
             }
         };
         let mut writer = match pair.master.take_writer() {
             Ok(w) => w,
             Err(e) => {
-                let _ = child.kill();
+                reap_child_blocking(&mut child);
                 return Err(format!("Failed to acquire PTY writer: {e}"));
             }
         };
@@ -89,12 +90,12 @@ impl PtySession {
             }) {
             Ok(handle) => handle,
             Err(e) => {
-                let _ = child.kill();
+                reap_child_blocking(&mut child);
                 return Err(format!("Failed to spawn PTY writer thread: {e}"));
             }
         };
 
-        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let buffer = Arc::new(Mutex::new(VecDeque::<u8>::new()));
         let repaint_queued = Arc::new(AtomicBool::new(false));
         let alive = Arc::new(AtomicBool::new(true));
 
@@ -117,7 +118,7 @@ impl PtySession {
                         Ok(n) => {
                             {
                                 let mut guard = buf_clone.lock().unwrap_or_else(|e| e.into_inner());
-                                guard.extend_from_slice(&chunk[..n]);
+                                guard.extend(&chunk[..n]);
                                 if guard.len() > MAX_PTY_BUFFER_BYTES {
                                     let excess = guard.len() - MAX_PTY_BUFFER_BYTES;
                                     guard.drain(..excess);
@@ -140,7 +141,7 @@ impl PtySession {
             Ok(handle) => handle,
             Err(e) => {
                 drop(write_tx);
-                let _ = child.kill();
+                reap_child_blocking(&mut child);
                 return Err(format!("Failed to spawn PTY reader thread: {e}"));
             }
         };
@@ -177,7 +178,12 @@ impl PtySession {
     pub fn try_read_all(&self) -> Vec<u8> {
         let mut guard = self.buffer.lock().unwrap_or_else(|e| e.into_inner());
         self.repaint_queued.store(false, Ordering::Release);
-        std::mem::take(&mut *guard)
+        let mut out = Vec::with_capacity(guard.len());
+        let (a, b) = guard.as_slices();
+        out.extend_from_slice(a);
+        out.extend_from_slice(b);
+        guard.clear();
+        out
     }
 
     /// Non-blocking bounded drain of up to `max_bytes` from the PTY output buffer.
@@ -190,7 +196,12 @@ impl PtySession {
         }
         let limit = max_bytes.max(1);
         let (out, has_more) = if guard.len() <= limit {
-            (std::mem::take(&mut *guard), false)
+            let mut out = Vec::with_capacity(guard.len());
+            let (a, b) = guard.as_slices();
+            out.extend_from_slice(a);
+            out.extend_from_slice(b);
+            guard.clear();
+            (out, false)
         } else {
             let chunk: Vec<u8> = guard.drain(..limit).collect();
             (chunk, true)
@@ -224,20 +235,39 @@ impl PtySession {
     pub fn kill(&mut self) {
         self.alive.store(false, Ordering::SeqCst);
 
-        if let Some(mut child) = self.child.take() {
+        let unreaped_child = if let Some(mut child) = self.child.take() {
             let _ = child.kill();
-            let _ = child.try_wait();
-        }
+            match child.try_wait() {
+                Ok(Some(_)) => None,
+                _ => Some(child),
+            }
+        } else {
+            None
+        };
 
         // Drop writer channel and master while the reader thread is still draining so Windows ConPTY's
         // ClosePseudoConsole cannot deadlock on an undrained output pipe.
         drop(self.write_tx.take());
         drop(self.master.take());
 
-        // Detach worker threads; they exit immediately once ConPTY closes the pipes.
+        // Reap any late-exiting child off the UI thread so Unix/macOS never accumulates zombies.
+        if let Some(mut child) = unreaped_child {
+            let _ = thread::Builder::new()
+                .name("dax-pty-reaper".to_owned())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+        }
+
+        // Detach worker threads; they exit once PTY pipes close.
         let _ = self.writer_thread.take();
         let _ = self.reader_thread.take();
     }
+}
+
+fn reap_child_blocking(child: &mut Box<dyn Child + Send + Sync>) {
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 impl Drop for PtySession {

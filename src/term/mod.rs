@@ -4,6 +4,7 @@ mod color;
 mod prompt;
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 
 use vte::{Params, Parser, Perform};
 
@@ -60,6 +61,8 @@ struct TerminalCore {
 
     title: Option<String>,
     current_prompt: Option<PromptInfo>,
+    prompt_generation: u64,
+    pending_git_lookup: Option<(u64, PathBuf)>,
     selection: Option<(BufferPos, BufferPos)>,
     pending_responses: Vec<Vec<u8>>,
 }
@@ -89,6 +92,8 @@ impl TerminalCore {
             bracketed_paste: false,
             title: None,
             current_prompt: None,
+            prompt_generation: 0,
+            pending_git_lookup: None,
             selection: None,
             pending_responses: Vec::new(),
         }
@@ -139,6 +144,9 @@ impl TerminalCore {
                     ));
                 }
             }
+        } else if self.scroll_offset > 0 {
+            // Keep viewport anchored to the lines the user is reading when new output arrives.
+            self.scroll_offset = (self.scroll_offset + 1).min(self.scrollback.len());
         }
     }
 
@@ -807,11 +815,14 @@ impl Perform for TerminalCore {
                 }
             }
             b"9001" => {
-                let info = prompt::parse_osc_9001(&params[1..]);
+                let (info, pending_cwd) = prompt::parse_osc_9001(&params[1..]);
+                self.prompt_generation = self.prompt_generation.wrapping_add(1);
+                let gen = self.prompt_generation;
                 if let Some(row) = self.screen.get_mut(self.cursor_row) {
-                    row.prompt = Some(info.clone());
+                    row.prompt = Some(Box::new(info.clone()));
                 }
                 self.current_prompt = Some(info);
+                self.pending_git_lookup = pending_cwd.map(|p| (gen, p));
             }
             _ => {}
         }
@@ -845,6 +856,45 @@ impl TerminalState {
     /// that must be written back to the PTY immediately.
     pub fn take_pending_responses(&mut self) -> Vec<Vec<u8>> {
         std::mem::take(&mut self.core.pending_responses)
+    }
+
+    /// Take the latest pending asynchronous Git branch lookup `(generation, cwd)` queued by OSC 9001.
+    pub fn take_pending_git_lookup(&mut self) -> Option<(u64, PathBuf)> {
+        self.core.pending_git_lookup.take()
+    }
+
+    /// Apply an asynchronously resolved Git branch to the active prompt if `generation` is still current.
+    pub fn apply_git_branch(&mut self, generation: u64, branch: Option<String>) {
+        if generation != self.core.prompt_generation {
+            return;
+        }
+        let sanitized = branch.and_then(|b| prompt::sanitize_git_branch(&b));
+        let Some(ref mut cur) = self.core.current_prompt else {
+            return;
+        };
+        if cur.git_branch == sanitized {
+            return;
+        }
+        let old_prompt = cur.clone();
+        cur.git_branch = sanitized.clone();
+
+        // Update the most recent matching prompt row in screen (or scrollback if it just scrolled off).
+        for row in self.core.screen.iter_mut().rev() {
+            if row.prompt.as_deref() == Some(&old_prompt) {
+                if let Some(rp) = row.prompt.as_deref_mut() {
+                    rp.git_branch = sanitized;
+                }
+                return;
+            }
+        }
+        for row in self.core.scrollback.iter_mut().rev().take(8) {
+            if row.prompt.as_deref() == Some(&old_prompt) {
+                if let Some(rp) = row.prompt.as_deref_mut() {
+                    rp.git_branch = sanitized;
+                }
+                return;
+            }
+        }
     }
 
     /// Resize the visible terminal grid to `cols` x `rows`.
@@ -1337,19 +1387,19 @@ mod tests {
             git_branch: Some("main".to_string()),
         };
         assert_eq!(term.current_prompt(), Some(&expected));
-        assert_eq!(term.visible_rows()[2].prompt.as_ref(), Some(&expected));
+        assert_eq!(term.visible_rows()[2].prompt.as_deref(), Some(&expected));
         assert_eq!(term.visible_rows()[0].prompt, None);
 
         // Typing on the same row preserves the attached prompt metadata
         term.feed_bytes(b"cargo test");
         assert_eq!(row_text(term.visible_rows()[2]), "cargo test");
-        assert_eq!(term.visible_rows()[2].prompt.as_ref(), Some(&expected));
+        assert_eq!(term.visible_rows()[2].prompt.as_deref(), Some(&expected));
 
         // Zsh ZLE emits `\r\x1b[J` (ED 0 at col 0) when refreshing a prompt line;
         // the current row's pill must survive while rows below are cleared.
         term.feed_bytes(b"\r\x1b[J");
         assert_eq!(row_text(term.visible_rows()[2]), "");
-        assert_eq!(term.visible_rows()[2].prompt.as_ref(), Some(&expected));
+        assert_eq!(term.visible_rows()[2].prompt.as_deref(), Some(&expected));
 
         // Full screen clear (ED 2) clears all prompt pills.
         term.feed_bytes(b"\x1b[2J\x1b[3;1H");
@@ -1375,7 +1425,7 @@ mod tests {
             "expected to detect git branch for workspace {manifest_dir}"
         );
 
-        // OSC 9001 without git= should auto-detect git branch from raw cwd
+        // OSC 9001 without git= queues an async git lookup without performing sync filesystem I/O
         let osc = format!("\x1b]9001;user=dev;cwd={manifest_dir};ms=7;exit=127\x07");
         term.feed_bytes(b"\r\n");
         term.feed_bytes(osc.as_bytes());
@@ -1383,8 +1433,19 @@ mod tests {
         assert_eq!(info.user, "dev");
         assert_eq!(info.duration_ms, 7);
         assert_eq!(info.exit_code, 127);
-        assert_eq!(info.git_branch, detected);
-        assert_eq!(term.visible_rows()[3].prompt.as_ref(), Some(info));
+        assert_eq!(info.git_branch, None);
+
+        let (gen, lookup_path) = term
+            .take_pending_git_lookup()
+            .expect("expected pending async git lookup");
+        assert_eq!(lookup_path, std::path::PathBuf::from(manifest_dir));
+        let resolved = crate::shell::detect_git_branch(&lookup_path);
+        assert_eq!(resolved, detected);
+        term.apply_git_branch(gen, resolved);
+
+        let info_after = term.current_prompt().expect("prompt should be set");
+        assert_eq!(info_after.git_branch, detected);
+        assert_eq!(term.visible_rows()[3].prompt.as_deref(), Some(info_after));
     }
 
     #[test]
@@ -1588,5 +1649,23 @@ mod tests {
 
         term.feed_bytes(b"\x1b[?2004h\x1bc");
         assert!(!term.bracketed_paste_enabled());
+    }
+
+    #[test]
+    fn scrollback_viewport_stays_anchored_when_new_output_arrives() {
+        let mut term = TerminalState::new(20, 3);
+        for i in 0..6 {
+            if i > 0 {
+                term.feed_bytes(b"\r\n");
+            }
+            term.feed_bytes(format!("row-{i}").as_bytes());
+        }
+        term.scroll_up(2);
+        assert_eq!(row_text(term.visible_rows()[0]), "row-1");
+
+        // New lines arrive while scrolled up: visible top row must stay on "row-1"
+        term.feed_bytes(b"\r\nrow-6\r\nrow-7");
+        assert_eq!(row_text(term.visible_rows()[0]), "row-1");
+        assert_eq!(term.scroll_offset(), 4);
     }
 }

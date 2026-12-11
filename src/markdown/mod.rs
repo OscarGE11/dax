@@ -274,8 +274,21 @@ pub fn classify_image_source(base_file: &Path, raw_url: &str) -> ImageSource {
         PathBuf::from(cleaned_path)
     };
 
+    // Require resolved local images to stay inside the Markdown document's directory tree
+    // (blocks `../../` traversal and symlinks escaping the document directory).
+    let base_dir = base_file
+        .parent()
+        .and_then(|p| resolve_safe_local_path(p).ok());
+
     match resolve_safe_local_path(&candidate) {
-        Ok(resolved) if resolved.is_file() => ImageSource::Local(resolved),
+        Ok(resolved)
+            if resolved.is_file()
+                && base_dir
+                    .as_ref()
+                    .is_some_and(|dir| resolved.starts_with(dir)) =>
+        {
+            ImageSource::Local(resolved)
+        }
         _ => ImageSource::Invalid(trimmed.to_owned()),
     }
 }
@@ -1086,6 +1099,16 @@ fn demo() {}
         assert_eq!(
             classify_image_source(&base, &abs_img),
             ImageSource::Invalid(abs_img)
+        );
+
+        // Parent-directory traversal escaping the document directory must be rejected
+        let parent_img = dir.join("outside.png");
+        fs::write(&parent_img, b"png-stub").unwrap();
+        let nested_doc = assets_dir.join("nested.md");
+        fs::write(&nested_doc, "# Nested\n").unwrap();
+        assert_eq!(
+            classify_image_source(&nested_doc, "../outside.png"),
+            ImageSource::Invalid("../outside.png".to_owned())
         );
 
         let _ = fs::remove_dir_all(&dir);
