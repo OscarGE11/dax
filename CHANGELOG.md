@@ -5,6 +5,22 @@ All notable changes to **daX** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.3] - 2026-12-11
+
+### Security & Reliability
+- Bounded Markdown local image decoding by pixel dimensions (`<= 4096px`, `<= 16M` pixels) and per-tab GPU texture cache budget (`128 MiB` / `64` entries with FIFO eviction), and restricted relative image paths to stay within the Markdown document's directory tree.
+- Moved OSC `9001` `.git/HEAD` resolution off the UI thread onto a bounded background worker (`dax-git-branch`) and checked `metadata.is_file()` before opening Git files to prevent UI stalls and Unix FIFO hangs.
+- Hardened `dax_config_dir_checked()` and `ensure_private_dir()` to fail closed when user config environment variables are missing instead of falling back to or `chmod`ing the shared system temp root.
+- Removed the destructive `remove_file` + direct-write fallback in `write_managed_file()` and added unique temp filenames, `sync_all()`, and `0o600` creation permissions on Unix.
+- Hardened `quote_dropped_path_for_shell()` by stripping control characters, using a safe unquoted character allowlist, and escaping `%` in `cmd.exe`.
+
+### Performance & Fixed
+- Switched `MarkdownTabState.doc` to `Arc<MarkdownDocument>` to eliminate per-frame deep AST cloning and replaced continuous `request_repaint()` loops for temporary badges with timed `request_repaint_after()`.
+- Replaced `Vec<u8>` with `VecDeque<u8>` in `PtySession` to eliminate O(N²) front-drain shifts under the mutex, and added off-UI-thread child reaping (`dax-pty-reaper`) plus spawn-error reaping to prevent Unix zombies.
+- Fixed single-instance IPC multi-window races (`--new-window` listener election) and sender-side 64 KiB payload enforcement to prevent false ACKs.
+- Synchronized viewport resizes across inactive terminal tabs, kept scrollback viewports anchored when new output arrives, gated MSYS drive path conversion to Windows only, rendered ANSI italic text, respected `%SystemRoot%` for Windows system fonts, capped `crash.log` at 512 KiB, and guarded macOS `application:openURLs:` with `catch_unwind` and `class_addMethod` return checks.
+- Consolidated duplicate `.git/HEAD` resolution into `src/shell/mod.rs` and boxed `Option<Box<PromptInfo>>` in `TerminalRow`.
+
 ## [0.6.2] - 2026-12-10
 
 ### Fixed
