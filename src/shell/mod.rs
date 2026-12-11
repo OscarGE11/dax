@@ -1,5 +1,7 @@
 //! Shell profile discovery, fast OSC 9001 prompt hooks, and pure-Rust Git HEAD reader.
 
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+use std::ffi::OsStr;
 #[cfg(windows)]
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -17,6 +19,20 @@ const MAX_GIT_FILE_BYTES: u64 = 4096;
 /// Zero external process spawns (no OhMyPosh, no subshells).
 const BASHRC_SCRIPT: &str = "\
 # daX lightweight prompt hook (no OhMyPosh)
+case \"$OSTYPE\" in
+  msys*|cygwin*) ;;
+  *)
+    if [[ -z \"${__DAX_BASHRC_SOURCED:-}\" ]]; then
+      __DAX_BASHRC_SOURCED=1
+      if [[ -r /etc/bash.bashrc ]]; then
+        source /etc/bash.bashrc
+      fi
+      if [[ -n \"${HOME:-}\" && \"$HOME\" == /* && -r \"$HOME/.bashrc\" && \"$HOME/.bashrc\" != \"${BASH_SOURCE[0]:-}\" ]]; then
+        source \"$HOME/.bashrc\"
+      fi
+    fi
+    ;;
+esac
 export TERM=xterm-256color
 export COLORTERM=truecolor
 shopt -s histappend
@@ -31,7 +47,7 @@ case \"$OSTYPE\" in
     fi
     ;;
   *)
-    alias ls='ls --color=auto'
+    alias ls >/dev/null 2>&1 || alias ls='ls --color=auto'
     ;;
 esac
 
@@ -80,6 +96,7 @@ __dax_prompt_cmd() {
 }
 
 PS1=\"\"
+unset PROMPT_COMMAND
 PROMPT_COMMAND='__dax_prompt_cmd'
 trap '__dax_preexec' DEBUG
 ";
@@ -88,7 +105,7 @@ trap '__dax_preexec' DEBUG
 const ZSHENV_SCRIPT: &str = "\
 # daX ZDOTDIR .zshenv forwarder
 __dax_orig=\"${DAX_ORIG_ZDOTDIR:-$HOME}\"
-if [[ \"$__dax_orig\" != \"$ZDOTDIR\" && -r \"$__dax_orig/.zshenv\" ]]; then
+if [[ -n \"$__dax_orig\" && \"$__dax_orig\" == /* && \"$__dax_orig\" != \"$ZDOTDIR\" && -r \"$__dax_orig/.zshenv\" ]]; then
   source \"$__dax_orig/.zshenv\"
 fi
 unset __dax_orig
@@ -98,7 +115,7 @@ unset __dax_orig
 const ZPROFILE_SCRIPT: &str = "\
 # daX ZDOTDIR .zprofile forwarder
 __dax_orig=\"${DAX_ORIG_ZDOTDIR:-$HOME}\"
-if [[ \"$__dax_orig\" != \"$ZDOTDIR\" && -r \"$__dax_orig/.zprofile\" ]]; then
+if [[ -n \"$__dax_orig\" && \"$__dax_orig\" == /* && \"$__dax_orig\" != \"$ZDOTDIR\" && -r \"$__dax_orig/.zprofile\" ]]; then
   source \"$__dax_orig/.zprofile\"
 fi
 unset __dax_orig
@@ -124,6 +141,11 @@ unset __dax_self __dax_user_rc
 export TERM=xterm-256color
 export COLORTERM=truecolor
 export CLICOLOR=1
+case \"$OSTYPE\" in
+  linux*)
+    alias ls >/dev/null 2>&1 || alias ls='ls --color=auto'
+    ;;
+esac
 HISTFILE=\"${HISTFILE:-$HOME/.zsh_history}\"
 HISTSIZE=\"${HISTSIZE:-10000}\"
 SAVEHIST=\"${SAVEHIST:-10000}\"
@@ -215,15 +237,20 @@ return ' ' \
 
 /// Discover available shell profiles in priority order for the current OS.
 /// - Windows: `GitBash`, `PowerShell`, `Cmd`
-/// - macOS / Unix: `Zsh`, `Bash`, `Fish`
+/// - macOS: `Zsh`, `Bash`, `Fish`
+/// - Linux / other Unix: `Bash`, `Zsh`, `Fish`
 pub fn discover_profiles() -> Vec<ShellProfile> {
     #[cfg(windows)]
     {
         vec![discover_git_bash(), discover_powershell(), discover_cmd()]
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
         vec![discover_zsh(), discover_unix_bash(), discover_fish()]
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        vec![discover_unix_bash(), discover_zsh(), discover_fish()]
     }
 }
 
@@ -290,17 +317,34 @@ pub fn default_profile_from(profiles: &[ShellProfile]) -> ShellProfile {
             }
         }
 
-        for kind in [ShellKind::Zsh, ShellKind::Bash, ShellKind::Fish] {
+        let fallback_order = if cfg!(target_os = "macos") {
+            [ShellKind::Zsh, ShellKind::Bash, ShellKind::Fish]
+        } else {
+            [ShellKind::Bash, ShellKind::Zsh, ShellKind::Fish]
+        };
+        for kind in fallback_order {
             if let Some(p) = profiles.iter().find(|p| p.kind == kind && p.available) {
                 return p.clone();
             }
         }
-        profiles.first().cloned().unwrap_or_else(|| ShellProfile {
-            kind: ShellKind::Zsh,
-            name: ShellKind::Zsh.display_name().to_string(),
-            executable: "/bin/zsh".to_string(),
-            args: vec!["-i".to_string(), "-l".to_string()],
-            available: false,
+        profiles.first().cloned().unwrap_or_else(|| {
+            if cfg!(target_os = "macos") {
+                ShellProfile {
+                    kind: ShellKind::Zsh,
+                    name: ShellKind::Zsh.display_name().to_string(),
+                    executable: "/bin/zsh".to_string(),
+                    args: vec!["-i".to_string(), "-l".to_string()],
+                    available: false,
+                }
+            } else {
+                ShellProfile {
+                    kind: ShellKind::Bash,
+                    name: ShellKind::Bash.display_name().to_string(),
+                    executable: "/bin/bash".to_string(),
+                    args: vec!["-i".to_string()],
+                    available: false,
+                }
+            }
         })
     }
 }
@@ -587,44 +631,60 @@ fn discover_unix_shell(
 
 #[cfg(not(windows))]
 fn discover_zsh() -> ShellProfile {
-    discover_unix_shell(
-        ShellKind::Zsh,
-        "zsh",
+    let trusted_paths: &[&str] = if cfg!(target_os = "macos") {
         &[
             "/bin/zsh",
             "/opt/homebrew/bin/zsh",
             "/usr/local/bin/zsh",
             "/usr/bin/zsh",
-        ],
+        ]
+    } else {
+        &["/usr/bin/zsh", "/bin/zsh", "/usr/local/bin/zsh"]
+    };
+    discover_unix_shell(
+        ShellKind::Zsh,
+        "zsh",
+        trusted_paths,
         vec!["-i".to_string(), "-l".to_string()],
     )
 }
 
 #[cfg(not(windows))]
 fn discover_unix_bash() -> ShellProfile {
-    discover_unix_shell(
-        ShellKind::Bash,
-        "bash",
+    let trusted_paths: &[&str] = if cfg!(target_os = "macos") {
         &[
             "/opt/homebrew/bin/bash",
             "/usr/local/bin/bash",
             "/bin/bash",
             "/usr/bin/bash",
-        ],
+        ]
+    } else {
+        &["/usr/bin/bash", "/bin/bash", "/usr/local/bin/bash"]
+    };
+    discover_unix_shell(
+        ShellKind::Bash,
+        "bash",
+        trusted_paths,
         vec!["-i".to_string()],
     )
 }
 
 #[cfg(not(windows))]
 fn discover_fish() -> ShellProfile {
-    discover_unix_shell(
-        ShellKind::Fish,
-        "fish",
+    let trusted_paths: &[&str] = if cfg!(target_os = "macos") {
         &[
             "/opt/homebrew/bin/fish",
             "/usr/local/bin/fish",
             "/usr/bin/fish",
-        ],
+            "/bin/fish",
+        ]
+    } else {
+        &["/usr/bin/fish", "/bin/fish", "/usr/local/bin/fish"]
+    };
+    discover_unix_shell(
+        ShellKind::Fish,
+        "fish",
+        trusted_paths,
         vec!["-i".to_string()],
     )
 }
@@ -668,6 +728,40 @@ fn read_small_file_to_string(path: &Path) -> Option<String> {
     Some(buf)
 }
 
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+fn is_xdg_absolute_path(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        path.is_absolute()
+    }
+    #[cfg(not(unix))]
+    {
+        matches!(path.components().next(), Some(Component::RootDir)) || path.is_absolute()
+    }
+}
+
+/// Resolve the XDG config directory for daX according to the XDG Base Directory Specification:
+/// ignores `XDG_CONFIG_HOME` if empty or not an absolute path, falling back to `$HOME/.config/daX`.
+#[cfg(any(all(unix, not(target_os = "macos")), test))]
+pub(crate) fn resolve_xdg_config_dir(
+    xdg: Option<&OsStr>,
+    home: Option<&OsStr>,
+) -> Result<PathBuf, String> {
+    if let Some(dir) = xdg.filter(|v| !v.is_empty()) {
+        let path = Path::new(dir);
+        if is_xdg_absolute_path(path) {
+            return Ok(path.join("daX"));
+        }
+    }
+    if let Some(h) = home.filter(|v| !v.is_empty()) {
+        let path = Path::new(h);
+        if is_xdg_absolute_path(path) {
+            return Ok(path.join(".config").join("daX"));
+        }
+    }
+    Err("Neither XDG_CONFIG_HOME nor HOME is set to an absolute path".to_string())
+}
+
 /// Resolve the per-user configuration and managed-hook directory for daX.
 /// Fails closed if no per-user base directory environment variable is available
 /// (never falls back to the shared system temp root).
@@ -688,15 +782,9 @@ pub fn dax_config_dir_checked() -> Result<PathBuf, String> {
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map(|d| PathBuf::from(d).join("daX"))
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .filter(|v| !v.is_empty())
-                    .map(|h| PathBuf::from(h).join(".config/daX"))
-            })
-            .ok_or_else(|| "Neither XDG_CONFIG_HOME nor HOME is set".to_string())
+        let xdg = std::env::var_os("XDG_CONFIG_HOME");
+        let home = std::env::var_os("HOME");
+        resolve_xdg_config_dir(xdg.as_deref(), home.as_deref())
     }
 }
 
@@ -1005,10 +1093,23 @@ mod tests {
             }
         }
 
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
         {
             assert_eq!(profiles[0].kind, ShellKind::Zsh);
             assert_eq!(profiles[1].kind, ShellKind::Bash);
+            assert_eq!(profiles[2].kind, ShellKind::Fish);
+            assert!(
+                profiles.iter().any(|p| p.available),
+                "At least one POSIX shell should be available"
+            );
+            let def = default_profile();
+            assert!(def.available);
+        }
+
+        #[cfg(all(not(windows), not(target_os = "macos")))]
+        {
+            assert_eq!(profiles[0].kind, ShellKind::Bash);
+            assert_eq!(profiles[1].kind, ShellKind::Zsh);
             assert_eq!(profiles[2].kind, ShellKind::Fish);
             assert!(
                 profiles.iter().any(|p| p.available),
@@ -1366,5 +1467,78 @@ mod tests {
     #[test]
     fn ensure_private_dir_rejects_raw_system_temp_root() {
         assert!(ensure_private_dir(&std::env::temp_dir()).is_err());
+    }
+
+    #[test]
+    fn resolve_xdg_config_dir_follows_xdg_base_dir_spec() {
+        // Absolute XDG_CONFIG_HOME wins over HOME
+        assert_eq!(
+            resolve_xdg_config_dir(
+                Some(OsStr::new("/custom/config")),
+                Some(OsStr::new("/home/alice")),
+            )
+            .unwrap(),
+            PathBuf::from("/custom/config").join("daX")
+        );
+
+        // Relative XDG_CONFIG_HOME is ignored per XDG spec -> falls back to $HOME/.config/daX
+        assert_eq!(
+            resolve_xdg_config_dir(
+                Some(OsStr::new("relative/config")),
+                Some(OsStr::new("/home/alice")),
+            )
+            .unwrap(),
+            PathBuf::from("/home/alice").join(".config").join("daX")
+        );
+
+        // Empty XDG_CONFIG_HOME falls back to $HOME/.config/daX
+        assert_eq!(
+            resolve_xdg_config_dir(Some(OsStr::new("")), Some(OsStr::new("/home/alice"))).unwrap(),
+            PathBuf::from("/home/alice").join(".config").join("daX")
+        );
+
+        // Missing XDG_CONFIG_HOME falls back to $HOME/.config/daX
+        assert_eq!(
+            resolve_xdg_config_dir(None, Some(OsStr::new("/home/alice"))).unwrap(),
+            PathBuf::from("/home/alice").join(".config").join("daX")
+        );
+
+        // Relative HOME and invalid XDG fail closed
+        assert!(resolve_xdg_config_dir(
+            Some(OsStr::new("relative/config")),
+            Some(OsStr::new("relative/home")),
+        )
+        .is_err());
+
+        // Both missing fail closed
+        assert!(resolve_xdg_config_dir(None, None).is_err());
+    }
+
+    #[test]
+    fn bashrc_script_forwards_unix_user_rc_without_affecting_msys() {
+        assert!(BASHRC_SCRIPT.contains("msys*|cygwin*) ;;"));
+        assert!(BASHRC_SCRIPT.contains("__DAX_BASHRC_SOURCED"));
+        assert!(BASHRC_SCRIPT.contains("source /etc/bash.bashrc"));
+        assert!(BASHRC_SCRIPT.contains("source \"$HOME/.bashrc\""));
+        assert!(BASHRC_SCRIPT.contains("BASH_SOURCE[0]"));
+
+        // User rc forwarding must occur before daX sets TERM, PS1, PROMPT_COMMAND, and DEBUG trap
+        let user_rc_idx = BASHRC_SCRIPT.find("source \"$HOME/.bashrc\"").unwrap();
+        let term_idx = BASHRC_SCRIPT.find("export TERM=xterm-256color").unwrap();
+        let ps1_idx = BASHRC_SCRIPT.find("PS1=\"\"").unwrap();
+        let prompt_cmd_idx = BASHRC_SCRIPT
+            .find("PROMPT_COMMAND='__dax_prompt_cmd'")
+            .unwrap();
+        let trap_idx = BASHRC_SCRIPT.find("trap '__dax_preexec' DEBUG").unwrap();
+        assert!(user_rc_idx < term_idx);
+        assert!(term_idx < ps1_idx);
+        assert!(ps1_idx < prompt_cmd_idx);
+        assert!(prompt_cmd_idx < trap_idx);
+    }
+
+    #[test]
+    fn zshrc_script_enables_linux_color_ls() {
+        assert!(ZSHRC_SCRIPT.contains("linux*)"));
+        assert!(ZSHRC_SCRIPT.contains("alias ls='ls --color=auto'"));
     }
 }

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.oscarge11.dax</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>daX</name>
+  <summary>Terminal emulator with a Powerline prompt and Markdown viewer</summary>
+  <description>
+    <p>
+      daX (dash + X) is a lightweight, fast native Rust terminal emulator for Linux,
+      macOS, and Windows with a GPU-rendered Powerline pill prompt (CWD, Git branch,
+      and exit status chevron) requiring no OhMyPosh, OhMyZsh, or Nerd Fonts.
+    </p>
+    <p>
+      It includes an integrated dark borderless tab bar, native Bash/Zsh/Fish PTY support,
+      a built-in read-only GitHub-Flavored Markdown viewer with syntax highlighting,
+      collapsible outline, inline find, and live reload, plus zero telemetry and zero
+      network access.
+    </p>
+  </description>
+  <launchable type="desktop-id">com.oscarge11.dax.desktop</launchable>
+  <url type="homepage">https://dax-landing.geoscar1100.workers.dev/</url>
+  <url type="vcs-browser">https://github.com/OscarGE11/dax</url>
+  <url type="bugtracker">https://github.com/OscarGE11/dax/issues</url>
+  <developer id="com.oscarge11">
+    <name>OscarGE11</name>
+  </developer>
+  <categories>
+    <category>System</category>
+    <category>TerminalEmulator</category>
+  </categories>
+  <provides>
+    <binary>dax</binary>
+  </provides>
+  <content_rating type="oars-1.1" />
+</component>

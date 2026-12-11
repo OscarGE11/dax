@@ -1,0 +1,20 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=daX
+GenericName=Terminal Emulator
+Comment=Fast native Rust terminal emulator with built-in Powerline prompt and Markdown viewer
+Exec=dax %F
+TryExec=dax
+Icon=com.oscarge11.dax
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;shell;prompt;command;markdown;bash;zsh;fish;
+MimeType=text/markdown;text/x-markdown;inode/directory;
+StartupNotify=true
+StartupWMClass=com.oscarge11.dax
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=dax --new-window

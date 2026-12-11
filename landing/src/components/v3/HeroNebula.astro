@@ -46,7 +46,7 @@ import DaxLogo from './DaxLogo.astro';
       <span class="pulse-dot" aria-hidden="true"></span>
       <span data-dax-version>v{dax.version}</span>
       <span class="sep" aria-hidden="true">·</span>
-      <span class="muted-txt">macOS Apple Silicon &amp; Windows</span>
+      <span class="muted-txt">macOS · Windows · Linux</span>
     </a>
 
     <h1 class="hero-title">
@@ -76,13 +76,16 @@ import DaxLogo from './DaxLogo.astro';
 
   <div class="showcase-wrap">
     <div class="showcase-controls" role="tablist" aria-label="daX live preview views">
-      <button type="button" role="tab" aria-selected="true" class="tab-pill active" data-shot="mac">
+      <button type="button" role="tab" aria-selected="true" class="tab-pill active" id="tab-mac" aria-controls="panel-mac" tabindex="0" data-shot="mac">
         <span class="dot d1"></span>macOS · Zsh
       </button>
-      <button type="button" role="tab" aria-selected="false" class="tab-pill" data-shot="win">
+      <button type="button" role="tab" aria-selected="false" class="tab-pill" id="tab-win" aria-controls="panel-win" tabindex="-1" data-shot="win">
         <span class="dot d2"></span>Windows · ConPTY
       </button>
-      <button type="button" role="tab" aria-selected="false" class="tab-pill" data-shot="md">
+      <button type="button" role="tab" aria-selected="false" class="tab-pill" id="tab-linux" aria-controls="panel-linux" tabindex="-1" data-shot="linux">
+        <span class="dot d2"></span>Linux · Wayland/X11
+      </button>
+      <button type="button" role="tab" aria-selected="false" class="tab-pill" id="tab-md" aria-controls="panel-md" tabindex="-1" data-shot="md">
         <span class="dot d3"></span>Markdown Viewer
       </button>
     </div>
@@ -90,19 +93,44 @@ import DaxLogo from './DaxLogo.astro';
     <div class="showcase-frame">
       <div class="frame-glow" aria-hidden="true"></div>
       <div class="frame-border">
-        <div class="shot-panel active" data-panel="mac">
+        <div class="shot-panel active" id="panel-mac" role="tabpanel" aria-labelledby="tab-mac" tabindex="0" data-panel="mac">
           <Terminal os="mac" preset="git" tabs={['zsh', 'README.md', 'fish']} />
         </div>
-        <div class="shot-panel" data-panel="win">
+        <div class="shot-panel" id="panel-win" role="tabpanel" aria-labelledby="tab-win" tabindex="0" data-panel="win">
           <Terminal os="win" preset="build" tabs={['Git Bash', 'PowerShell', 'CMD']} />
         </div>
-        <div class="shot-panel" data-panel="md">
+        <div class="shot-panel" id="panel-linux" role="tabpanel" aria-labelledby="tab-linux" tabindex="0" data-panel="linux">
+          <Terminal os="linux" preset="shells" tabs={['bash', 'zsh', 'README.md']} />
+        </div>
+        <div class="shot-panel" id="panel-md" role="tabpanel" aria-labelledby="tab-md" tabindex="0" data-panel="md">
           <MarkdownViewer showOutline={true} />
         </div>
       </div>
     </div>
   </div>
 </section>
+
+<script>
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.showcase-controls [role="tab"]'));
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => {
+      tabs.forEach((item) => { item.tabIndex = item === tab ? 0 : -1; });
+    });
+    tab.addEventListener('keydown', (event) => {
+      let next;
+      switch (event.key) {
+        case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
+        case 'ArrowRight': next = (index + 1) % tabs.length; break;
+        case 'Home': next = 0; break;
+        case 'End': next = tabs.length - 1; break;
+        default: return;
+      }
+      event.preventDefault();
+      tabs[next].focus();
+      tabs[next].click();
+    });
+  });
+</script>
 
 <style>
   .nav {
@@ -487,6 +515,7 @@ import DaxLogo from './DaxLogo.astro';
     .hero-ctas { width: 100%; flex-direction: column; }
     .btn-primary, .btn-secondary { width: 100%; justify-content: center; }
     .showcase-controls { width: 100%; border-radius: 14px; }
+    .showcase-controls { border-radius: 20px; }
     .tab-pill { padding: 8px 12px; font-size: 12px; }
     .shot-panel :global(.dax-term .body) {
       padding: 14px 12px 16px;

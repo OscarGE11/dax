@@ -92,12 +92,13 @@ fn main() -> eframe::Result<()> {
     // deliver Markdown files and folders cleanly.
     dax::macos_open::install_open_files_hook();
 
-    // Avoid transparent OpenGL layered surfaces on Windows: AMD/DWM OpenGL drivers can
-    // corrupt framebuffers or fail `swap_buffers` under high-FPS TUI redraws.
-    let use_transparent_surface = !cfg!(windows);
+    // Avoid transparent OpenGL layered surfaces on Windows (AMD/DWM OpenGL drivers can
+    // corrupt framebuffers) and honor `DAX_OPAQUE` on Unix/Linux for non-composited X11 WMs.
+    let use_transparent_surface = dax::ui::use_transparent_window_surface();
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("daX")
+        .with_app_id("com.oscarge11.dax")
         .with_decorations(false)
         .with_transparent(use_transparent_surface)
         .with_drag_and_drop(true)

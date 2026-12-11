@@ -1,4 +1,4 @@
-//! Native dark-themed Settings modal overlay (cross-platform for Windows & macOS).
+//! Native dark-themed Settings modal overlay (cross-platform for Windows, macOS, and Linux).
 
 use std::path::Path;
 

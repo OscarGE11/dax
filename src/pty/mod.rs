@@ -1,4 +1,4 @@
-//! PTY (ConPTY) session management.
+//! Native PTY session management (Windows ConPTY and Unix/Linux/macOS POSIX PTY).
 
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
@@ -15,10 +15,10 @@ use crate::types::ShellProfile;
 
 /// Maximum buffered PTY output bytes before draining oldest data (prevents unbounded growth).
 const MAX_PTY_BUFFER_BYTES: usize = 8 * 1024 * 1024;
-/// Bounded queue capacity for asynchronous PTY stdin writes (prevents UI deadlocks on stalled ConPTY).
+/// Bounded queue capacity for asynchronous PTY stdin writes (prevents UI deadlocks on stalled PTY pipes).
 const PTY_WRITE_QUEUE_CAP: usize = 256;
 
-/// Active PTY session backed by Windows ConPTY (via `portable-pty`).
+/// Active PTY session backed by the native OS PTY (Windows ConPTY or Unix/Linux/macOS POSIX PTY via `portable-pty`).
 pub struct PtySession {
     master: Option<Box<dyn MasterPty + Send>>,
     write_tx: Option<SyncSender<Vec<u8>>>,
@@ -31,10 +31,10 @@ pub struct PtySession {
 }
 
 impl PtySession {
-    /// Spawn a new shell inside a native PTY (Windows ConPTY) with a dedicated reader thread.
+    /// Spawn a new shell inside a native PTY (Windows ConPTY or Unix/Linux/macOS POSIX PTY) with a dedicated reader thread.
     ///
     /// `on_data` is invoked with coalescing (at most once until the UI drains buffered bytes,
-    /// plus once on EOF) so high-throughput TUIs cannot flood the Win32/winit event queue.
+    /// plus once on EOF) so high-throughput TUIs cannot flood the native/winit event queue.
     pub fn spawn(
         profile: &ShellProfile,
         cols: u16,
@@ -231,7 +231,7 @@ impl PtySession {
         self.alive.load(Ordering::SeqCst)
     }
 
-    /// Cleanly terminate the child process and release ConPTY handles. Idempotent.
+    /// Cleanly terminate the child process and release native PTY handles. Idempotent.
     pub fn kill(&mut self) {
         self.alive.store(false, Ordering::SeqCst);
 
@@ -250,7 +250,7 @@ impl PtySession {
         drop(self.write_tx.take());
         drop(self.master.take());
 
-        // Reap any late-exiting child off the UI thread so Unix/macOS never accumulates zombies.
+        // Reap any late-exiting child off the UI thread so Linux/macOS never accumulates zombies.
         if let Some(mut child) = unreaped_child {
             let _ = thread::Builder::new()
                 .name("dax-pty-reaper".to_owned())
@@ -491,7 +491,7 @@ mod tests {
         let shell_profile = profiles
             .into_iter()
             .find(|p| (p.kind == ShellKind::Zsh || p.kind == ShellKind::Bash) && p.available)
-            .expect("Zsh or Bash should be available on macOS/Unix");
+            .expect("Zsh or Bash should be available on Linux/macOS");
 
         let hits = Arc::new(AtomicUsize::new(0));
         let hits_clone = Arc::clone(&hits);

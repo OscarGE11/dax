@@ -46,6 +46,14 @@ const MAX_FONT_SIZE: f32 = 32.0;
 const INITIAL_COLS: usize = 120;
 const INITIAL_ROWS: usize = 32;
 
+/// Returns `true` when daX should use a transparent window surface with rounded corners.
+///
+/// Disabled on Windows (avoids AMD/DWM OpenGL framebuffer corruption under high-FPS TUI redraws)
+/// and when `DAX_OPAQUE` is set in the environment (for non-composited X11 window managers on Linux).
+pub fn use_transparent_window_surface() -> bool {
+    !cfg!(windows) && std::env::var_os("DAX_OPAQUE").is_none()
+}
+
 struct TerminalTab {
     profile: ShellProfile,
     pty: Option<PtySession>,
@@ -391,7 +399,7 @@ impl DaxApp {
             ctx.send_viewport_cmd(ViewportCommand::Focus);
         }
 
-        // 2. Drain files and folders forwarded by secondary daX launches (Explorer / CLI)
+        // 2. Drain files and folders forwarded by secondary daX launches (file manager / CLI)
         if let Some(ipc) = &self.ipc {
             let incoming = ipc.try_recv_paths();
             if !incoming.is_empty() {
@@ -403,7 +411,7 @@ impl DaxApp {
             }
         }
 
-        // 2. Drain background native file picker result (Windows/Linux)
+        // 3. Drain background native file picker result (Windows/Linux)
         #[cfg(not(target_os = "macos"))]
         if let Some(rx) = &self.file_picker_rx {
             match rx.try_recv() {
@@ -624,21 +632,27 @@ impl DaxApp {
         }
     }
 
-    fn copy_active_selection(&mut self) {
+    fn copy_active_selection(&mut self, ctx: &egui::Context) {
         if let Some(Tab {
             content: TabContent::Terminal(term_tab),
             ..
         }) = self.tabs.get_mut(self.active_tab)
         {
             if let Some(text) = term_tab.term.selected_text().filter(|s| !s.is_empty()) {
-                copy_to_clipboard(&text);
+                if !copy_to_clipboard(&text) {
+                    // Fallback to egui-winit's native clipboard (e.g. smithay-clipboard on GNOME Wayland).
+                    ctx.copy_text(text);
+                }
                 term_tab.term.clear_selection();
             }
         }
     }
 
-    fn paste_into_active(&mut self, fallback: Option<&str>, now: f64) {
-        let text = read_from_clipboard().or_else(|| fallback.map(ToOwned::to_owned));
+    fn paste_into_active(&mut self, ctx: &egui::Context, supplied: Option<&str>, now: f64) {
+        let text = supplied
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+            .or_else(read_from_clipboard);
         if let Some(text) = text {
             if !text.is_empty() {
                 if let Some(Tab {
@@ -651,13 +665,16 @@ impl DaxApp {
                     term_tab.write_to_pty(&bytes, now);
                 }
             }
+        } else if supplied.is_none() {
+            // Fallback to egui-winit's native clipboard paste event (e.g. GNOME Wayland without wlr-data-control).
+            ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
         }
     }
 
     fn execute_shortcut(&mut self, ctx: &egui::Context, action: ShortcutAction, now: f64) {
         match action {
-            ShortcutAction::Copy => self.copy_active_selection(),
-            ShortcutAction::Paste => self.paste_into_active(None, now),
+            ShortcutAction::Copy => self.copy_active_selection(ctx),
+            ShortcutAction::Paste => self.paste_into_active(ctx, None, now),
             ShortcutAction::NewTab => {
                 let profile = self.default_profile.clone();
                 self.open_terminal_tab(ctx, profile, None);
@@ -739,7 +756,7 @@ impl DaxApp {
                 // so Ctrl+Shift+C copies selection while plain Ctrl+C sends SIGINT (`\x03`).
                 Event::Copy => {
                     if cfg!(target_os = "macos") || global_mods.shift {
-                        self.copy_active_selection();
+                        self.copy_active_selection(ctx);
                     } else if let Some(Tab {
                         content: TabContent::Terminal(term_tab),
                         ..
@@ -760,10 +777,10 @@ impl DaxApp {
                     }
                 }
                 Event::Paste(text) => {
-                    self.paste_into_active(Some(&text), now);
+                    self.paste_into_active(ctx, Some(&text), now);
                 }
                 Event::Text(text) => {
-                    // Forward printable UTF-8 text (including AltGr on Windows and Option symbols on macOS),
+                    // Forward printable UTF-8 text (including AltGr on Windows/Linux and Option symbols on macOS),
                     // skipping Ctrl-only control chars and macOS Cmd shortcuts.
                     let ctrl_without_alt = global_mods.ctrl && !global_mods.alt;
                     if !global_mods.mac_cmd
@@ -889,10 +906,10 @@ impl Drop for DaxApp {
 
 impl eframe::App for DaxApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if cfg!(windows) {
-            color32(theme::BG_MAIN).to_normalized_gamma_f32()
-        } else {
+        if use_transparent_window_surface() {
             [0.0, 0.0, 0.0, 0.0]
+        } else {
+            color32(theme::BG_MAIN).to_normalized_gamma_f32()
         }
     }
 
@@ -942,7 +959,8 @@ impl DaxApp {
                 i.viewport().fullscreen.unwrap_or(false),
             )
         });
-        let corner_radius: u8 = if cfg!(windows) || is_maximized || is_fullscreen {
+        let transparent_surface = use_transparent_window_surface();
+        let corner_radius: u8 = if !transparent_surface || is_maximized || is_fullscreen {
             0
         } else {
             12
@@ -1087,7 +1105,7 @@ impl DaxApp {
 
         if paste_requested {
             let now = ctx.input(|i| i.time);
-            self.paste_into_active(None, now);
+            self.paste_into_active(ctx, None, now);
         }
         if md_actions.open_file_dialog {
             self.trigger_open_file_dialog(ctx);
@@ -1166,8 +1184,27 @@ fn configure_fonts(ctx: &egui::Context) {
     ];
     #[cfg(all(unix, not(target_os = "macos")))]
     let mono_candidates: &[&str] = &[
+        // JetBrains Mono (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
+        "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
+        "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
+        "/usr/share/fonts/jetbrains-mono-fonts/JetBrainsMono-Regular.ttf",
+        "/usr/share/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf",
+        // DejaVu Sans Mono (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
         "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+        "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/DejaVuSansMono.ttf",
+        // Liberation Mono (Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE)
         "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/liberation-mono/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/truetype/LiberationMono-Regular.ttf",
+        // Noto Sans Mono (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
+        "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
+        "/usr/share/fonts/google-noto/NotoSansMono-Regular.ttf",
+        "/usr/share/fonts/truetype/NotoSansMono-Regular.ttf",
+        // Ubuntu Mono (Ubuntu/Debian)
         "/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf",
     ];
 
@@ -1192,8 +1229,25 @@ fn configure_fonts(ctx: &egui::Context) {
     ];
     #[cfg(all(unix, not(target_os = "macos")))]
     let ui_candidates: &[&str] = &[
+        // DejaVu Sans (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/DejaVuSans.ttf",
+        // Liberation Sans (Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE)
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/LiberationSans-Regular.ttf",
+        // Noto Sans (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/NotoSans-Regular.ttf",
+        // Cantarell / Ubuntu (GNOME/Fedora/Arch/Ubuntu)
+        "/usr/share/fonts/cantarell/Cantarell-Regular.otf",
+        "/usr/share/fonts/opentype/cantarell/Cantarell-Regular.otf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
     ];
 
     for path in ui_candidates {
@@ -1227,8 +1281,25 @@ fn configure_fonts(ctx: &egui::Context) {
     ];
     #[cfg(all(unix, not(target_os = "macos")))]
     let bold_candidates: &[&str] = &[
+        // DejaVu Sans Bold (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/DejaVuSans-Bold.ttf",
+        // Liberation Sans Bold (Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE)
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/LiberationSans-Bold.ttf",
+        // Noto Sans Bold (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/google-noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/truetype/NotoSans-Bold.ttf",
+        // Cantarell / Ubuntu Bold
+        "/usr/share/fonts/cantarell/Cantarell-Bold.otf",
+        "/usr/share/fonts/opentype/cantarell/Cantarell-Bold.otf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
     ];
 
     let mut bold_chain = prop_fallbacks.clone();
@@ -1259,8 +1330,23 @@ fn configure_fonts(ctx: &egui::Context) {
     ];
     #[cfg(all(unix, not(target_os = "macos")))]
     let italic_candidates: &[&str] = &[
+        // DejaVu Sans Oblique (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/truetype/DejaVuSans-Oblique.ttf",
+        // Liberation Sans Italic (Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE)
         "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+        "/usr/share/fonts/liberation-sans/LiberationSans-Italic.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Italic.ttf",
+        "/usr/share/fonts/truetype/LiberationSans-Italic.ttf",
+        // Noto Sans Italic (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
+        "/usr/share/fonts/truetype/noto/NotoSans-Italic.ttf",
+        "/usr/share/fonts/noto/NotoSans-Italic.ttf",
+        "/usr/share/fonts/google-noto/NotoSans-Italic.ttf",
+        "/usr/share/fonts/truetype/NotoSans-Italic.ttf",
+        // Ubuntu Italic
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-RI.ttf",
     ];
 
     let mut italic_chain = prop_fallbacks;

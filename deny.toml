@@ -27,6 +27,15 @@ allow = [
     "Ubuntu-font-1.0",
 ]
 
+# `eframe`'s `x11`/`wayland` features reference weak optional `egui-wgpu?/{x11,wayland}`,
+# which Cargo resolves into `Cargo.lock` (`wgpu -> naga -> hexf-parse`, public-domain `CC0-1.0`)
+# even though daX uses only the `glow` backend and never compiles `wgpu`.
+[[licenses.exceptions]]
+crate = "hexf-parse"
+allow = [
+    "CC0-1.0",
+]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

@@ -4,7 +4,7 @@
  * src/types.rs (BG_MAIN, pills, ANSI One Dark palette).
  *
  * Props:
- *  - os:      'mac' | 'win'           window controls style
+ *  - os:      'mac' | 'win' | 'linux'  window controls style
  *  - preset:  'git' | 'build' | 'shells' | 'error'   terminal content
  *  - tabs:    tab labels (first one is active)
  *  - typing:  animate a blinking cursor on the last prompt
@@ -13,7 +13,7 @@
 import { dax } from '../data/dax';
 
 interface Props {
-  os?: 'mac' | 'win';
+  os?: 'mac' | 'win' | 'linux';
   preset?: 'git' | 'build' | 'shells' | 'error';
   tabs?: string[];
   class?: string;
@@ -22,7 +22,11 @@ interface Props {
 const {
   os = 'mac',
   preset = 'git',
-  tabs = os === 'mac' ? ['zsh', 'README.md', 'fish'] : ['Git Bash', 'PowerShell'],
+  tabs = os === 'mac'
+    ? ['zsh', 'README.md', 'fish']
+    : os === 'linux'
+      ? ['bash', 'zsh', 'README.md']
+      : ['Git Bash', 'PowerShell'],
   class: className = '',
   compact = false,
 } = Astro.props;
@@ -52,7 +56,7 @@ const presets: Record<string, Line[]> = {
   ],
   shells: [
     { kind: 'prompt', cwd: '~', cmd: 'echo $SHELL' },
-    { kind: 'out', html: '/bin/zsh' },
+    { kind: 'out', html: os === 'linux' ? '/bin/bash' : '/bin/zsh' },
     { kind: 'prompt', cwd: '~/notes', cmd: 'ls' },
     { kind: 'out', html: '<span class="c-blue b">drafts</span>  <span class="c-blue b">img</span>  ideas.md  roadmap.md  todo.md' },
     { kind: 'prompt', cwd: '~/notes', cmd: 'dax roadmap.md', cursor: true },
@@ -68,7 +72,7 @@ const presets: Record<string, Line[]> = {
 const lines = presets[preset] ?? presets.git;
 ---
 
-<div class:list={['dax-term', `os-${os}`, { compact }, className]} aria-label="daX terminal window">
+<div class:list={['dax-term', `os-${os}`, { compact }, className]} role="img" aria-label={`daX terminal preview with ${tabs.join(', ')} tabs`}>
   <div class="titlebar">
     {os === 'mac' && (
       <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -87,7 +91,7 @@ const lines = presets[preset] ?? presets.git;
     <span class="tb-btn gear" title="Settings">
       <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
     </span>
-    {os === 'win' && (
+    {os !== 'mac' && (
       <div class="winctl" aria-hidden="true"><span>—</span><span>▢</span><span class="x">✕</span></div>
     )}
   </div>

@@ -1,5 +1,5 @@
 //! Custom borderless dark titlebar, tabs with vector shell badges, profile dropdown,
-//! window controls, and borderless edge-resize support.
+//! window controls, and borderless edge-resize support for Windows, macOS, and Linux.
 
 use eframe::egui::{
     self, pos2, vec2, Align2, Area, Color32, CornerRadius, CursorIcon, FontFamily, FontId, Id,
@@ -1006,7 +1006,7 @@ pub fn show_titlebar(
             ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
         }
 
-        // Close (`×` with Windows red hover clipped to the top-right window corner)
+        // Close (`×` with red hover clipped to the top-right window corner on Windows/Linux)
         if cls_resp.hovered() {
             painter.rect_filled(
                 cls_rect,

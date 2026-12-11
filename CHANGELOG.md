@@ -5,6 +5,15 @@ All notable changes to **daX** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-11
+
+### Added
+- Native **Linux (x86_64, Wayland & X11)** support:
+  - Enabled `x11` and `wayland` display backends in `eframe`, native Wayland clipboard support (`arboard` `wayland-data-control`) with a persistent clipboard owner plus `smithay-clipboard` fallback (`ctx.copy_text` / `RequestPaste`) for GNOME Wayland, Wayland/X11 `app_id` (`com.oscarge11.dax`), and optional `DAX_OPAQUE=1` fallback for non-composited X11 window managers.
+  - Hardened XDG Base Directory handling (`XDG_CONFIG_HOME` absolute-path validation), safely forwarded `/etc/bash.bashrc` and `~/.bashrc` (requiring absolute `$HOME` and clean `PROMPT_COMMAND` reset) in Linux Bash sessions while installing the OSC 9001 prompt hook, added Linux Zsh color `ls`, ordered Linux shells `[Bash, Zsh, Fish]` (respecting `$SHELL`), and expanded multi-distro Linux font discovery (Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE).
+  - Added FreeDesktop integration and per-user Linux install/uninstall scripts in `packaging/linux/` (`com.oscarge11.dax.desktop`, `com.oscarge11.dax.metainfo.xml`, `install.sh`, `uninstall.sh`).
+  - Added `test-and-lint-linux` CI job and `build-linux` GitHub Release packaging (`daX-<version>-linux-x86_64.deb` and `daX-<version>-linux-x86_64.tar.gz`) with `SHA256SUMS.txt` and SLSA build provenance attestations, and updated `README.md` and `landing/` for Linux.
+
 ## [0.7.1] - 2026-12-11
 
 ### Fixed

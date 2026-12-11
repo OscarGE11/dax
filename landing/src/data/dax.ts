@@ -15,7 +15,7 @@ const version = readCargoVersion('0.5.3');
 // Single source of truth for daX product copy, shared by every landing variant.
 export const dax = {
   name: 'daX',
-  tagline: 'The fast, native Rust terminal for Windows & macOS',
+  tagline: 'The fast, native Rust terminal for Windows, macOS & Linux',
   pitch:
     'A GPU-rendered terminal with a built-in Powerline prompt, tabs, a Markdown viewer and zero telemetry. No OhMyPosh, no OhMyZsh, no Nerd Fonts. Just open it.',
   version,
@@ -42,6 +42,12 @@ export const downloads = [
     file: `daX-${dax.version}-windows-x86_64-setup.exe`,
     note: 'Per-user install. No admin rights.',
   },
+  {
+    os: 'Linux',
+    arch: 'x86_64 · Wayland & X11',
+    file: `daX-${dax.version}-linux-x86_64.deb`,
+    note: 'Native .deb or portable .tar.gz with per-user install.sh.',
+  },
 ];
 
 export const features = [
@@ -63,7 +69,7 @@ export const features = [
   {
     key: 'shells',
     title: 'Every shell you use',
-    body: 'Zsh, Bash and Fish on macOS. Git Bash, PowerShell and CMD on Windows via ConPTY. Pick your default in Settings.',
+    body: 'Bash, Zsh and Fish on macOS & Linux. Git Bash, PowerShell and CMD on Windows via ConPTY. Pick your default in Settings.',
   },
   {
     key: 'tabs',
@@ -88,6 +94,7 @@ export const security = [
 
 export const shells = {
   macOS: ['Zsh', 'Bash', 'Fish'],
+  Linux: ['Bash', 'Zsh', 'Fish'],
   Windows: ['Git Bash', 'PowerShell', 'CMD'],
 };
 

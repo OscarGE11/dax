@@ -1,5 +1,7 @@
 //! Keyboard-to-VT byte translation, app shortcut detection, and clipboard helpers.
 
+use std::sync::{Mutex, OnceLock};
+
 use eframe::egui::{Key, Modifiers};
 
 /// High-level daX application shortcut actions.
@@ -254,7 +256,7 @@ pub fn key_to_vt_bytes(key: Key, modifiers: Modifiers) -> Option<Vec<u8>> {
 }
 
 /// Normalize and sanitize clipboard text for PTY pasting:
-/// - Converts CRLF / LF to CR for ConPTY shells.
+/// - Converts CRLF / LF to CR for PTY shells.
 /// - Strips dangerous control characters (such as ESC `0x1B`, NUL, C1 controls) while preserving
 ///   tabs and newlines, preventing escape-sequence injection and bracketed-paste breakout.
 pub fn normalize_paste_bytes(text: &str) -> Vec<u8> {
@@ -280,21 +282,53 @@ pub fn format_paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
     out
 }
 
-/// Copy UTF-8 text to the OS clipboard via `arboard`.
+static CLIPBOARD: OnceLock<Mutex<Option<arboard::Clipboard>>> = OnceLock::new();
+
+/// Execute a clipboard operation against a lazily initialized, persistent `arboard::Clipboard`.
+///
+/// Keeping the clipboard handle alive preserves clipboard ownership on Linux X11 and Wayland.
+/// On operation failure, the cached instance is dropped and re-initialized once to recover cleanly
+/// from display server restarts without panicking or blocking in headless environments.
+fn with_clipboard<T>(
+    mut op: impl FnMut(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
+) -> Option<T> {
+    let lock = CLIPBOARD.get_or_init(|| Mutex::new(None));
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+
+    for attempt in 0..2 {
+        if guard.is_none() {
+            match arboard::Clipboard::new() {
+                Ok(cb) => *guard = Some(cb),
+                Err(_) => return None,
+            }
+        }
+        if let Some(cb) = guard.as_mut() {
+            match op(cb) {
+                Ok(val) => return Some(val),
+                Err(arboard::Error::ContentNotAvailable) => return None,
+                Err(_) => {
+                    *guard = None;
+                    if attempt == 1 {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Copy UTF-8 text to the OS clipboard via a persistent `arboard` instance.
 pub fn copy_to_clipboard(text: &str) -> bool {
     if text.is_empty() {
         return false;
     }
-    match arboard::Clipboard::new() {
-        Ok(mut cb) => cb.set_text(text.to_owned()).is_ok(),
-        Err(_) => false,
-    }
+    with_clipboard(|cb| cb.set_text(text.to_owned())).is_some()
 }
 
-/// Read UTF-8 text from the OS clipboard via `arboard`.
+/// Read UTF-8 text from the OS clipboard via a persistent `arboard` instance.
 pub fn read_from_clipboard() -> Option<String> {
-    let mut cb = arboard::Clipboard::new().ok()?;
-    cb.get_text().ok()
+    with_clipboard(|cb| cb.get_text())
 }
 
 #[cfg(test)]

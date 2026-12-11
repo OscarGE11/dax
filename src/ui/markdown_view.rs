@@ -685,7 +685,9 @@ pub fn show_markdown_view(
 
             // Handle copy button clicks from code blocks
             if let Some((idx, code)) = events.copied_code_block {
-                copy_to_clipboard(&code);
+                if !copy_to_clipboard(&code) {
+                    ctx.copy_text(code);
+                }
                 state.copied_block_feedback = Some((idx, now));
             }
 
@@ -1107,7 +1109,9 @@ fn render_raw_view(
                     }
                     let label = if copied { "Copied ✓" } else { "Copy all" };
                     if toolbar_pill_button(ui, label, copied, false).clicked() {
-                        copy_to_clipboard(raw);
+                        if !copy_to_clipboard(raw) {
+                            ui.ctx().copy_text(raw.to_owned());
+                        }
                         state.copied_raw_at = Some(now);
                     }
                 });

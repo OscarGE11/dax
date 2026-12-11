@@ -532,7 +532,9 @@ pub fn show_terminal_view(
     // Right-click: copy selection if active, otherwise paste clipboard
     if resp.clicked_by(PointerButton::Secondary) {
         if let Some(text) = term.selected_text().filter(|s| !s.is_empty()) {
-            copy_to_clipboard(&text);
+            if !copy_to_clipboard(&text) {
+                ctx.copy_text(text);
+            }
             term.clear_selection();
         } else {
             output.paste_requested = true;

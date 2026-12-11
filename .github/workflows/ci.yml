@@ -53,6 +53,47 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
+  test-and-lint-linux:
+    name: Test, Fmt & Clippy (Linux x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux build and desktop validation dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libegl-dev \
+            libgl-dev \
+            appstream \
+            desktop-file-utils
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run tests
+        run: cargo test --locked
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Validate Linux desktop entry and installer scripts
+        run: |
+          desktop-file-validate packaging/linux/com.oscarge11.dax.desktop
+          appstreamcli validate --no-net packaging/linux/com.oscarge11.dax.metainfo.xml
+          bash -n packaging/linux/install.sh
+          bash -n packaging/linux/uninstall.sh
+
   security-audit:
     name: RustSec & Supply-Chain Audit
     runs-on: ubuntu-latest
