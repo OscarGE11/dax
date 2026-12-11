@@ -5,6 +5,11 @@ All notable changes to **daX** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-12-11
+
+### Fixed
+- Pinned Linux CI and Release builds to `ubuntu-24.04` (glibc 2.39) instead of `ubuntu-latest` (glibc 2.43) so the official `.deb` and `.tar.gz` packages install cleanly on Ubuntu 24.04 LTS and other glibc >= 2.39 distributions.
+
 ## [0.8.0] - 2026-12-11
 
 ### Added
