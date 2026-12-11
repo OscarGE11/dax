@@ -15,6 +15,10 @@ pub const TITLEBAR_HEIGHT: f32 = 38.0;
 
 const WINDOW_CTRL_W: f32 = 46.0;
 const SETTINGS_BTN_W: f32 = 36.0;
+const MACOS_TRAFFIC_CLUSTER_W: f32 = 72.0;
+const MACOS_TRAFFIC_RADIUS: f32 = 6.0;
+const MACOS_TRAFFIC_FIRST_X: f32 = 18.0;
+const MACOS_TRAFFIC_STEP_X: f32 = 20.0;
 const RESIZE_EDGE_PX: f32 = 5.0;
 const RESIZE_CORNER_PX: f32 = 9.0;
 
@@ -310,11 +314,12 @@ pub fn paint_gear_icon(painter: &Painter, center: Pos2, radius: f32, color: Colo
     );
 }
 
-/// Paint the mini daX brand mark (`18x18` rounded dark badge with coral offset shadow & `>_` + `daX`).
-fn paint_brand_badge(painter: &Painter, bar_rect: Rect) {
+/// Paint the mini daX brand mark (`18x18` rounded dark badge with coral offset shadow & `>_` + `daX`)
+/// starting at `left_x`.
+fn paint_brand_badge(painter: &Painter, bar_rect: Rect, left_x: f32) {
     let accent = color32(theme::DAX_ACCENT_BLUE);
     let badge_dark = color32(theme::BG_MAIN);
-    let icon_center = pos2(bar_rect.left() + 21.0, bar_rect.center().y);
+    let icon_center = pos2(left_x + 21.0, bar_rect.center().y);
 
     // Offset coral shadow layer (1.5px bottom-right)
     let shadow_rect = Rect::from_center_size(
@@ -367,7 +372,7 @@ fn paint_brand_badge(painter: &Painter, bar_rect: Rect) {
     painter.galley(pos2(word_x + da_w, x_y), x_galley, accent);
 
     // Subtle vertical divider separating brand mark from tabs
-    let div_x = bar_rect.left() + 74.0;
+    let div_x = left_x + 74.0;
     painter.line_segment(
         [
             pos2(div_x, bar_rect.top() + 9.0),
@@ -375,6 +380,207 @@ fn paint_brand_badge(painter: &Painter, bar_rect: Rect) {
         ],
         Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
     );
+}
+
+/// Platform-aware horizontal layout metrics for the custom titlebar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TitlebarLayout {
+    brand_left: f32,
+    tabs_left: f32,
+    settings_left: f32,
+    controls_left: f32,
+}
+
+fn compute_titlebar_layout(bar_rect: Rect, is_macos: bool) -> TitlebarLayout {
+    if is_macos {
+        let brand_left = bar_rect.left() + MACOS_TRAFFIC_CLUSTER_W;
+        let tabs_left = brand_left + 82.0;
+        let controls_left = bar_rect.right();
+        let settings_left = (bar_rect.right() - SETTINGS_BTN_W - 4.0).max(bar_rect.left());
+        TitlebarLayout {
+            brand_left,
+            tabs_left,
+            settings_left,
+            controls_left,
+        }
+    } else {
+        let controls_total_w = WINDOW_CTRL_W * 3.0;
+        let controls_left = (bar_rect.right() - controls_total_w).max(bar_rect.left());
+        let settings_left = (controls_left - SETTINGS_BTN_W).max(bar_rect.left());
+        let brand_left = bar_rect.left();
+        let tabs_left = brand_left + 82.0;
+        TitlebarLayout {
+            brand_left,
+            tabs_left,
+            settings_left,
+            controls_left,
+        }
+    }
+}
+
+/// Paint macOS-native top-left traffic-light window controls (Close, Minimize, Fullscreen/Zoom).
+fn paint_macos_traffic_lights(
+    ctx: &egui::Context,
+    ui: &mut egui::Ui,
+    painter: &Painter,
+    bar_rect: Rect,
+    is_maximized: bool,
+    is_fullscreen: bool,
+) {
+    let cy = bar_rect.center().y;
+    let close_center = pos2(bar_rect.left() + MACOS_TRAFFIC_FIRST_X, cy);
+    let min_center = pos2(close_center.x + MACOS_TRAFFIC_STEP_X, cy);
+    let max_center = pos2(min_center.x + MACOS_TRAFFIC_STEP_X, cy);
+
+    let hit_size = vec2(15.0, 15.0);
+    let cls_rect = Rect::from_center_size(close_center, hit_size);
+    let min_rect = Rect::from_center_size(min_center, hit_size);
+    let max_rect = Rect::from_center_size(max_center, hit_size);
+
+    let cls_resp = ui.interact(cls_rect, Id::new("dax_win_close"), Sense::click());
+    let min_resp = ui.interact(min_rect, Id::new("dax_win_min"), Sense::click());
+    let max_resp = ui.interact(max_rect, Id::new("dax_win_max"), Sense::click());
+
+    // macOS shows all three symbols simultaneously whenever the pointer hovers any button in the cluster
+    let cluster_rect = Rect::from_min_max(
+        pos2(cls_rect.left() - 2.0, cls_rect.top() - 2.0),
+        pos2(max_rect.right() + 2.0, max_rect.bottom() + 2.0),
+    );
+    let group_hovered = cls_resp.hovered()
+        || min_resp.hovered()
+        || max_resp.hovered()
+        || ctx.input(|i| {
+            i.pointer
+                .hover_pos()
+                .is_some_and(|p| cluster_rect.contains(p))
+        });
+
+    let alt_held = ctx.input(|i| i.modifiers.alt);
+
+    // 1. Close (Red #FF5F57)
+    let red_fill = if cls_resp.is_pointer_button_down_on() {
+        Color32::from_rgb(0xE0, 0x48, 0x40)
+    } else {
+        Color32::from_rgb(0xFF, 0x5F, 0x57)
+    };
+    painter.circle_filled(close_center, MACOS_TRAFFIC_RADIUS, red_fill);
+    painter.circle_stroke(
+        close_center,
+        MACOS_TRAFFIC_RADIUS,
+        Stroke::new(0.75_f32, Color32::from_rgb(0xE0, 0x44, 0x3E)),
+    );
+    if group_hovered {
+        let d = 2.7;
+        let glyph = Stroke::new(1.25_f32, Color32::from_rgb(0x4D, 0x00, 0x00));
+        painter.line_segment(
+            [
+                pos2(close_center.x - d, close_center.y - d),
+                pos2(close_center.x + d, close_center.y + d),
+            ],
+            glyph,
+        );
+        painter.line_segment(
+            [
+                pos2(close_center.x + d, close_center.y - d),
+                pos2(close_center.x - d, close_center.y + d),
+            ],
+            glyph,
+        );
+    }
+
+    // 2. Minimize (Yellow #FEBC2E)
+    let yellow_fill = if min_resp.is_pointer_button_down_on() {
+        Color32::from_rgb(0xDF, 0xA0, 0x20)
+    } else {
+        Color32::from_rgb(0xFE, 0xBC, 0x2E)
+    };
+    painter.circle_filled(min_center, MACOS_TRAFFIC_RADIUS, yellow_fill);
+    painter.circle_stroke(
+        min_center,
+        MACOS_TRAFFIC_RADIUS,
+        Stroke::new(0.75_f32, Color32::from_rgb(0xD8, 0x9E, 0x24)),
+    );
+    if group_hovered {
+        let glyph = Stroke::new(1.3_f32, Color32::from_rgb(0x7A, 0x46, 0x00));
+        painter.line_segment(
+            [
+                pos2(min_center.x - 3.1, min_center.y),
+                pos2(min_center.x + 3.1, min_center.y),
+            ],
+            glyph,
+        );
+    }
+
+    // 3. Fullscreen / Zoom (Green #28C840)
+    let green_fill = if max_resp.is_pointer_button_down_on() {
+        Color32::from_rgb(0x1E, 0xA8, 0x34)
+    } else {
+        Color32::from_rgb(0x28, 0xC8, 0x40)
+    };
+    painter.circle_filled(max_center, MACOS_TRAFFIC_RADIUS, green_fill);
+    painter.circle_stroke(
+        max_center,
+        MACOS_TRAFFIC_RADIUS,
+        Stroke::new(0.75_f32, Color32::from_rgb(0x1A, 0xAB, 0x29)),
+    );
+    if group_hovered {
+        let ink = Color32::from_rgb(0x00, 0x65, 0x00);
+        if alt_held {
+            // Option+hover shows `+` (Zoom) just like native macOS
+            let glyph = Stroke::new(1.25_f32, ink);
+            painter.line_segment(
+                [
+                    pos2(max_center.x - 3.0, max_center.y),
+                    pos2(max_center.x + 3.0, max_center.y),
+                ],
+                glyph,
+            );
+            painter.line_segment(
+                [
+                    pos2(max_center.x, max_center.y - 3.0),
+                    pos2(max_center.x, max_center.y + 3.0),
+                ],
+                glyph,
+            );
+        } else {
+            // Diagonal arrows (Fullscreen)
+            let d = 2.6;
+            let top_left = pos2(max_center.x - d, max_center.y - d);
+            let bot_right = pos2(max_center.x + d, max_center.y + d);
+            painter.add(Shape::convex_polygon(
+                vec![
+                    top_left,
+                    pos2(top_left.x + 2.8, top_left.y),
+                    pos2(top_left.x, top_left.y + 2.8),
+                ],
+                ink,
+                Stroke::NONE,
+            ));
+            painter.add(Shape::convex_polygon(
+                vec![
+                    bot_right,
+                    pos2(bot_right.x - 2.8, bot_right.y),
+                    pos2(bot_right.x, bot_right.y - 2.8),
+                ],
+                ink,
+                Stroke::NONE,
+            ));
+        }
+    }
+
+    if cls_resp.clicked() {
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+    if min_resp.clicked() {
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+    }
+    if max_resp.clicked() {
+        if alt_held {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
+        } else {
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!is_fullscreen));
+        }
+    }
 }
 
 /// Render the custom integrated dark title/tab bar and optional profile selector popup.
@@ -407,12 +613,21 @@ pub fn show_titlebar(
     };
     painter.rect_filled(bar_rect, top_rounding, color32(theme::BG_TITLEBAR));
 
-    // daX brand badge on the far left (also draggable to move window)
-    paint_brand_badge(&painter, bar_rect);
+    let is_macos = cfg!(target_os = "macos");
+    let is_fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+    let layout = compute_titlebar_layout(bar_rect, is_macos);
+
+    // On macOS, render native top-left traffic lights (Close, Minimize, Fullscreen/Zoom)
+    if is_macos {
+        paint_macos_traffic_lights(ctx, ui, &painter, bar_rect, is_maximized, is_fullscreen);
+    }
+
+    // daX brand badge (also draggable to move window)
+    paint_brand_badge(&painter, bar_rect, layout.brand_left);
     let brand_rect = Rect::from_min_max(
-        bar_rect.min,
+        pos2(layout.brand_left, bar_rect.top()),
         pos2(
-            (bar_rect.left() + 78.0).min(bar_rect.right()),
+            (layout.brand_left + 78.0).min(bar_rect.right()),
             bar_rect.bottom(),
         ),
     );
@@ -436,15 +651,13 @@ pub fn show_titlebar(
         Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
     );
 
-    // Reserve far-right space for Settings gear + Minimize, Maximize/Restore, Close buttons
-    let controls_total_w = WINDOW_CTRL_W * 3.0;
-    let controls_left = (bar_rect.right() - controls_total_w).max(bar_rect.left());
-    let settings_left = (controls_left - SETTINGS_BTN_W).max(bar_rect.left());
+    let controls_left = layout.controls_left;
+    let settings_left = layout.settings_left;
 
     // Reserve space for `+` and `v` buttons plus minimum draggable gap
     let new_btn_group_w = 56.0;
     let min_drag_gap = 48.0;
-    let tabs_left = bar_rect.left() + 82.0;
+    let tabs_left = layout.tabs_left;
     let tab_gap = 2.0;
     let max_tabs_area_w = (settings_left - tabs_left - new_btn_group_w - min_drag_gap).max(48.0);
     let tab_count = tabs.len().max(1);
@@ -725,103 +938,106 @@ pub fn show_titlebar(
         *profile_menu_open = false;
     }
 
-    // Subtle divider between Settings gear and window controls
-    painter.line_segment(
-        [
-            pos2(controls_left - 0.5, bar_rect.top() + 10.0),
-            pos2(controls_left - 0.5, bar_rect.bottom() - 10.0),
-        ],
-        Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
-    );
-
-    // Window control buttons on the far right: Minimize, Maximize/Restore, Close
-    let min_rect = Rect::from_min_size(
-        pos2(controls_left, bar_rect.top()),
-        vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT),
-    );
-    let max_rect = Rect::from_min_size(
-        pos2(min_rect.right(), bar_rect.top()),
-        vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT),
-    );
-    let cls_rect = Rect::from_min_size(
-        pos2(max_rect.right(), bar_rect.top()),
-        vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT),
-    );
-
-    let min_resp = ui.interact(min_rect, Id::new("dax_win_min"), Sense::click());
-    let max_resp = ui.interact(max_rect, Id::new("dax_win_max"), Sense::click());
-    let cls_resp = ui.interact(cls_rect, Id::new("dax_win_close"), Sense::click());
-
-    // Minimize (`─`)
-    if min_resp.hovered() {
-        painter.rect_filled(min_rect, CornerRadius::ZERO, color32(theme::BG_TAB_HOVER));
-    }
-    let mc = min_rect.center();
-    painter.line_segment(
-        [pos2(mc.x - 5.0, mc.y), pos2(mc.x + 5.0, mc.y)],
-        Stroke::new(1.2_f32, color32(theme::FG_DEFAULT)),
-    );
-    if min_resp.clicked() {
-        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
-    }
-
-    // Maximize / Restore (`□`)
-    if max_resp.hovered() {
-        painter.rect_filled(max_rect, CornerRadius::ZERO, color32(theme::BG_TAB_HOVER));
-    }
-    let xc = max_rect.center();
-    let max_stroke = Stroke::new(1.15_f32, color32(theme::FG_DEFAULT));
-    if is_maximized {
-        // Overlapping restore squares
-        let front = Rect::from_center_size(pos2(xc.x - 1.2, xc.y + 1.2), vec2(8.0, 8.0));
-        painter.rect_stroke(front, CornerRadius::ZERO, max_stroke, StrokeKind::Middle);
+    // On Windows/Linux, render right-side divider + Minimize, Maximize/Restore, Close buttons
+    if !is_macos {
+        // Subtle divider between Settings gear and window controls
         painter.line_segment(
-            [pos2(xc.x - 2.2, xc.y - 4.8), pos2(xc.x + 4.8, xc.y - 4.8)],
-            max_stroke,
+            [
+                pos2(controls_left - 0.5, bar_rect.top() + 10.0),
+                pos2(controls_left - 0.5, bar_rect.bottom() - 10.0),
+            ],
+            Stroke::new(1.0_f32, color32(theme::BORDER_SUBTLE)),
+        );
+
+        // Window control buttons on the far right: Minimize, Maximize/Restore, Close
+        let min_rect = Rect::from_min_size(
+            pos2(controls_left, bar_rect.top()),
+            vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT),
+        );
+        let max_rect = Rect::from_min_size(
+            pos2(min_rect.right(), bar_rect.top()),
+            vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT),
+        );
+        let cls_rect = Rect::from_min_size(
+            pos2(max_rect.right(), bar_rect.top()),
+            vec2(WINDOW_CTRL_W, TITLEBAR_HEIGHT),
+        );
+
+        let min_resp = ui.interact(min_rect, Id::new("dax_win_min"), Sense::click());
+        let max_resp = ui.interact(max_rect, Id::new("dax_win_max"), Sense::click());
+        let cls_resp = ui.interact(cls_rect, Id::new("dax_win_close"), Sense::click());
+
+        // Minimize (`─`)
+        if min_resp.hovered() {
+            painter.rect_filled(min_rect, CornerRadius::ZERO, color32(theme::BG_TAB_HOVER));
+        }
+        let mc = min_rect.center();
+        painter.line_segment(
+            [pos2(mc.x - 5.0, mc.y), pos2(mc.x + 5.0, mc.y)],
+            Stroke::new(1.2_f32, color32(theme::FG_DEFAULT)),
+        );
+        if min_resp.clicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+        }
+
+        // Maximize / Restore (`□`)
+        if max_resp.hovered() {
+            painter.rect_filled(max_rect, CornerRadius::ZERO, color32(theme::BG_TAB_HOVER));
+        }
+        let xc = max_rect.center();
+        let max_stroke = Stroke::new(1.15_f32, color32(theme::FG_DEFAULT));
+        if is_maximized {
+            // Overlapping restore squares
+            let front = Rect::from_center_size(pos2(xc.x - 1.2, xc.y + 1.2), vec2(8.0, 8.0));
+            painter.rect_stroke(front, CornerRadius::ZERO, max_stroke, StrokeKind::Middle);
+            painter.line_segment(
+                [pos2(xc.x - 2.2, xc.y - 4.8), pos2(xc.x + 4.8, xc.y - 4.8)],
+                max_stroke,
+            );
+            painter.line_segment(
+                [pos2(xc.x + 4.8, xc.y - 4.8), pos2(xc.x + 4.8, xc.y + 2.2)],
+                max_stroke,
+            );
+        } else {
+            let sq = Rect::from_center_size(xc, vec2(9.2, 9.2));
+            painter.rect_stroke(sq, CornerRadius::ZERO, max_stroke, StrokeKind::Middle);
+        }
+        if max_resp.clicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
+        }
+
+        // Close (`×` with Windows red hover clipped to the top-right window corner)
+        if cls_resp.hovered() {
+            painter.rect_filled(
+                cls_rect,
+                CornerRadius {
+                    nw: 0,
+                    ne: corner_radius,
+                    sw: 0,
+                    se: 0,
+                },
+                Color32::from_rgb(0xC4, 0x2B, 0x1C),
+            );
+        }
+        let cc = cls_rect.center();
+        let cd = 4.6;
+        let close_fg = if cls_resp.hovered() {
+            Color32::WHITE
+        } else {
+            color32(theme::FG_DEFAULT)
+        };
+        let close_stroke = Stroke::new(1.25_f32, close_fg);
+        painter.line_segment(
+            [pos2(cc.x - cd, cc.y - cd), pos2(cc.x + cd, cc.y + cd)],
+            close_stroke,
         );
         painter.line_segment(
-            [pos2(xc.x + 4.8, xc.y - 4.8), pos2(xc.x + 4.8, xc.y + 2.2)],
-            max_stroke,
+            [pos2(cc.x + cd, cc.y - cd), pos2(cc.x - cd, cc.y + cd)],
+            close_stroke,
         );
-    } else {
-        let sq = Rect::from_center_size(xc, vec2(9.2, 9.2));
-        painter.rect_stroke(sq, CornerRadius::ZERO, max_stroke, StrokeKind::Middle);
-    }
-    if max_resp.clicked() {
-        ctx.send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
-    }
-
-    // Close (`×` with Windows red hover clipped to the top-right window corner)
-    if cls_resp.hovered() {
-        painter.rect_filled(
-            cls_rect,
-            CornerRadius {
-                nw: 0,
-                ne: corner_radius,
-                sw: 0,
-                se: 0,
-            },
-            Color32::from_rgb(0xC4, 0x2B, 0x1C),
-        );
-    }
-    let cc = cls_rect.center();
-    let cd = 4.6;
-    let close_fg = if cls_resp.hovered() {
-        Color32::WHITE
-    } else {
-        color32(theme::FG_DEFAULT)
-    };
-    let close_stroke = Stroke::new(1.25_f32, close_fg);
-    painter.line_segment(
-        [pos2(cc.x - cd, cc.y - cd), pos2(cc.x + cd, cc.y + cd)],
-        close_stroke,
-    );
-    painter.line_segment(
-        [pos2(cc.x + cd, cc.y - cd), pos2(cc.x - cd, cc.y + cd)],
-        close_stroke,
-    );
-    if cls_resp.clicked() {
-        ctx.send_viewport_cmd(ViewportCommand::Close);
+        if cls_resp.clicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
     }
 
     // Profile selector dropdown popup menu
@@ -1005,4 +1221,25 @@ pub fn show_titlebar(
     }
 
     actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titlebar_layout_places_controls_left_on_macos_and_right_on_windows() {
+        let bar = Rect::from_min_size(pos2(0.0, 0.0), vec2(1120.0, TITLEBAR_HEIGHT));
+
+        let mac = compute_titlebar_layout(bar, true);
+        assert_eq!(mac.brand_left, MACOS_TRAFFIC_CLUSTER_W);
+        assert!(mac.tabs_left > mac.brand_left);
+        assert_eq!(mac.controls_left, bar.right());
+        assert!(mac.settings_left > bar.right() - 50.0);
+
+        let win = compute_titlebar_layout(bar, false);
+        assert_eq!(win.brand_left, 0.0);
+        assert_eq!(win.controls_left, bar.right() - WINDOW_CTRL_W * 3.0);
+        assert_eq!(win.settings_left, win.controls_left - SETTINGS_BTN_W);
+    }
 }

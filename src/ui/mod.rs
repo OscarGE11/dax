@@ -936,11 +936,20 @@ impl DaxApp {
         }
         self.poll_markdown_watchers(ctx);
 
-        let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-        let corner_radius: u8 = if cfg!(windows) || is_maximized { 0 } else { 12 };
+        let (is_maximized, is_fullscreen) = ctx.input(|i| {
+            (
+                i.viewport().maximized.unwrap_or(false),
+                i.viewport().fullscreen.unwrap_or(false),
+            )
+        });
+        let corner_radius: u8 = if cfg!(windows) || is_maximized || is_fullscreen {
+            0
+        } else {
+            12
+        };
 
         // 2. Borderless window edge resizing
-        let edge_resize_started = handle_window_edge_resize(ctx, is_maximized);
+        let edge_resize_started = handle_window_edge_resize(ctx, is_maximized || is_fullscreen);
 
         // 3. Process keyboard shortcuts and VT/reader input
         self.process_keyboard_events(ctx);
@@ -1118,7 +1127,7 @@ impl DaxApp {
         }
 
         // 8. Subtle 1px outer border on unmaximized borderless window (Windows uses DWM border)
-        if !cfg!(windows) && !is_maximized {
+        if !cfg!(windows) && !is_maximized && !is_fullscreen {
             let fg_painter = ctx.layer_painter(LayerId::new(
                 Order::Foreground,
                 Id::new("dax_window_border"),

@@ -5,6 +5,11 @@ All notable changes to **daX** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-11
+
+### Added
+- Native macOS traffic-light window controls (red Close, yellow Minimize, green Fullscreen / Option+Zoom) positioned on the top-left of the custom titlebar with group-hover glyphs, shifting the daX brand badge and tabs right and removing Windows-style right-side controls on macOS.
+
 ## [0.6.3] - 2026-12-11
 
 ### Security & Reliability
