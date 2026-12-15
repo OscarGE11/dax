@@ -8,7 +8,7 @@ PublisherUrl: https://github.com/OscarGE11
 PublisherSupportUrl: https://github.com/OscarGE11/dax/issues
 Author: OscarGE11
 PackageName: daX
-PackageUrl: https://dax-landing.geoscar1100.workers.dev/
+PackageUrl: https://dax-terminal.pages.dev/
 License: MIT
 LicenseUrl: https://github.com/OscarGE11/dax/blob/main/LICENSE
 ShortDescription: Fast native Rust terminal emulator with built-in Powerline prompt and Markdown viewer

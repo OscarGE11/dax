@@ -323,7 +323,7 @@ jobs:
           Architecture: amd64
           Installed-Size: ${INSTALLED_KB}
           Maintainer: OscarGE11 <OscarGE11@users.noreply.github.com>
-          Homepage: https://dax-landing.geoscar1100.workers.dev/
+          Homepage: https://dax-terminal.pages.dev/
           Depends: ${SHLIBS#shlibs:Depends=}, libxkbcommon0
           Recommends: libgl1, libegl1, libwayland-client0, libx11-6, libxkbcommon-x11-0, xdg-desktop-portal
           Description: Fast native Rust terminal emulator with built-in Powerline prompt
