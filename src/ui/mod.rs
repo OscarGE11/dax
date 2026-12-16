@@ -11,6 +11,7 @@ pub mod titlebar;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eframe::egui::{
@@ -119,12 +120,13 @@ impl Tab {
         matches!(self.content, TabContent::Markdown(_))
     }
 
-    fn kill_pty(&mut self) {
+    fn kill_pty_async(&mut self) -> Option<JoinHandle<()>> {
         if let TabContent::Terminal(t) = &mut self.content {
             if let Some(pty) = &mut t.pty {
-                pty.kill();
+                return pty.kill_async();
             }
         }
+        None
     }
 }
 
@@ -147,6 +149,7 @@ pub struct DaxApp {
     ipc: Option<IpcListener>,
     git_lookup_tx: Option<SyncSender<(u64, u64, PathBuf)>>,
     git_lookup_rx: Option<Receiver<(u64, u64, Option<String>)>>,
+    pending_reapers: Vec<JoinHandle<()>>,
     #[cfg(not(target_os = "macos"))]
     file_picker_rx: Option<Receiver<Vec<PathBuf>>>,
 }
@@ -215,6 +218,7 @@ impl DaxApp {
             ipc,
             git_lookup_tx,
             git_lookup_rx,
+            pending_reapers: Vec::new(),
             #[cfg(not(target_os = "macos"))]
             file_picker_rx: None,
         };
@@ -547,8 +551,11 @@ impl DaxApp {
         if idx >= self.tabs.len() {
             return;
         }
+        self.pending_reapers.retain(|h| !h.is_finished());
         let mut removed = self.tabs.remove(idx);
-        removed.kill_pty();
+        if let Some(reaper) = removed.kill_pty_async() {
+            self.pending_reapers.push(reaper);
+        }
         if self.tabs.is_empty() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
@@ -559,6 +566,20 @@ impl DaxApp {
             self.active_tab = self.active_tab.saturating_sub(1);
         }
         self.viewport_interaction = ViewportInteractionState::default();
+    }
+
+    /// Terminate every open PTY session concurrently and await all in-flight reapers before exit
+    /// so child dev servers (e.g. `yarn dev`, `node`, `vite`) cannot outlive the window.
+    fn shutdown_all_ptys(&mut self) {
+        let mut reapers = std::mem::take(&mut self.pending_reapers);
+        for tab in &mut self.tabs {
+            if let Some(reaper) = tab.kill_pty_async() {
+                reapers.push(reaper);
+            }
+        }
+        for reaper in reapers {
+            let _ = reaper.join();
+        }
     }
 
     fn poll_ptys(&mut self, ctx: &egui::Context) {
@@ -898,13 +919,15 @@ impl DaxApp {
 
 impl Drop for DaxApp {
     fn drop(&mut self) {
-        for tab in &mut self.tabs {
-            tab.kill_pty();
-        }
+        self.shutdown_all_ptys();
     }
 }
 
 impl eframe::App for DaxApp {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.shutdown_all_ptys();
+    }
+
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         if use_transparent_window_surface() {
             [0.0, 0.0, 0.0, 0.0]
@@ -1454,6 +1477,7 @@ mod tests {
             ipc: None,
             git_lookup_tx: None,
             git_lookup_rx: None,
+            pending_reapers: Vec::new(),
             #[cfg(not(target_os = "macos"))]
             file_picker_rx: None,
         };
@@ -1613,6 +1637,7 @@ mod tests {
             ipc: None,
             git_lookup_tx: None,
             git_lookup_rx: None,
+            pending_reapers: Vec::new(),
             #[cfg(not(target_os = "macos"))]
             file_picker_rx: None,
         };

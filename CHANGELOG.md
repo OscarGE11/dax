@@ -5,6 +5,13 @@ All notable changes to **daX** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.2] - 2026-12-16
+
+### Fixed
+- Terminated the full PTY foreground and descendant process tree when closing tabs or exiting `daX` across macOS, Linux, and Windows so dev servers (`yarn dev`, `node`, `vite`, etc.) no longer survive as orphaned background processes:
+  - **macOS / Linux:** snapshots the PTY foreground process group (`tcgetpgrp`) and descendant shell session processes before signaling, sends `SIGHUP` + `SIGCONT`, and escalates gracefully to `SIGTERM` and `SIGKILL` with parallel reaper join in `eframe::App::on_exit` and `Drop`.
+  - **Windows:** assigns each spawned shell to a Win32 Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK`) terminated atomically on tab/window close or crash.
+
 ## [0.8.1] - 2026-12-11
 
 ### Fixed

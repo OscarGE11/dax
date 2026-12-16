@@ -1,5 +1,7 @@
 //! Native PTY session management (Windows ConPTY and Unix/Linux/macOS POSIX PTY).
 
+mod process_tree;
+
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
@@ -23,6 +25,8 @@ pub struct PtySession {
     master: Option<Box<dyn MasterPty + Send>>,
     write_tx: Option<SyncSender<Vec<u8>>>,
     child: Option<Box<dyn Child + Send + Sync>>,
+    #[cfg(windows)]
+    job: Option<process_tree::WinProcessJob>,
     buffer: Arc<Mutex<VecDeque<u8>>>,
     repaint_queued: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
@@ -62,6 +66,13 @@ impl PtySession {
 
         // Drop the slave side in the parent so EOF is observed promptly when the child exits.
         drop(pair.slave);
+
+        // On Windows, attach the shell process to a Job Object with KILL_ON_JOB_CLOSE so
+        // descendant dev servers (e.g. `yarn dev`, `node`, `vite`) always terminate with the tab.
+        #[cfg(windows)]
+        let job = child
+            .as_raw_handle()
+            .and_then(process_tree::WinProcessJob::attach);
 
         let mut reader = match pair.master.try_clone_reader() {
             Ok(r) => r,
@@ -150,6 +161,8 @@ impl PtySession {
             master: Some(pair.master),
             write_tx: Some(write_tx),
             child: Some(child),
+            #[cfg(windows)]
+            job,
             buffer,
             repaint_queued,
             alive,
@@ -231,37 +244,141 @@ impl PtySession {
         self.alive.load(Ordering::SeqCst)
     }
 
-    /// Cleanly terminate the child process and release native PTY handles. Idempotent.
-    pub fn kill(&mut self) {
+    /// Cleanly terminate the shell, its foreground/descendant process tree, and release native PTY handles.
+    ///
+    /// Non-blocking on the calling thread; returns an optional background reaper handle so app shutdown
+    /// can join all tab reapers concurrently before exiting. Idempotent.
+    pub fn kill_async(&mut self) -> Option<JoinHandle<()>> {
         self.alive.store(false, Ordering::SeqCst);
 
-        let unreaped_child = if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            match child.try_wait() {
-                Ok(Some(_)) => None,
-                _ => Some(child),
+        #[cfg(unix)]
+        let reaper_handle = {
+            let shell_pid = self.child.as_ref().and_then(|c| c.process_id());
+            let fg_pgid = self.master.as_ref().and_then(|m| m.process_group_leader());
+            let mut targets = if self.child.is_some() || fg_pgid.is_some() {
+                process_tree::snapshot_unix_targets(shell_pid, fg_pgid)
+            } else {
+                Default::default()
+            };
+
+            let unreaped_child = if let Some(mut child) = self.child.take() {
+                match child.try_wait() {
+                    Ok(Some(_)) => None,
+                    _ => Some(child),
+                }
+            } else {
+                None
+            };
+
+            if unreaped_child.is_none() {
+                targets.prune_exited();
             }
-        } else {
-            None
+
+            if !targets.is_empty() {
+                targets.send_hangup();
+            }
+
+            // Close master & writer handles; once slave processes exit, reader_thread observes EOF/EIO.
+            drop(self.write_tx.take());
+            drop(self.master.take());
+
+            let _ = self.writer_thread.take();
+            let _ = self.reader_thread.take();
+
+            if unreaped_child.is_none() && targets.is_empty() {
+                None
+            } else {
+                let pending = Arc::new(Mutex::new(Some((targets, unreaped_child))));
+                let pending_bg = Arc::clone(&pending);
+                match thread::Builder::new()
+                    .name("dax-pty-reaper".to_owned())
+                    .spawn(move || {
+                        if let Some((targets, child)) =
+                            pending_bg.lock().unwrap_or_else(|e| e.into_inner()).take()
+                        {
+                            process_tree::escalate_and_reap(targets, child);
+                        }
+                    }) {
+                    Ok(handle) => Some(handle),
+                    Err(_) => {
+                        if let Some((targets, child)) =
+                            pending.lock().unwrap_or_else(|e| e.into_inner()).take()
+                        {
+                            process_tree::escalate_and_reap(targets, child);
+                        }
+                        None
+                    }
+                }
+            }
         };
 
-        // Drop writer channel and master while the reader thread is still draining so Windows ConPTY's
-        // ClosePseudoConsole cannot deadlock on an undrained output pipe.
-        drop(self.write_tx.take());
-        drop(self.master.take());
+        #[cfg(windows)]
+        let reaper_handle = {
+            // Terminate the entire Job Object tree first (kills shell + nested node/yarn/vite children).
+            if let Some(mut job) = self.job.take() {
+                job.terminate_and_close();
+            }
 
-        // Reap any late-exiting child off the UI thread so Linux/macOS never accumulates zombies.
-        if let Some(mut child) = unreaped_child {
-            let _ = thread::Builder::new()
-                .name("dax-pty-reaper".to_owned())
-                .spawn(move || {
-                    let _ = child.wait();
-                });
+            let unreaped_child = if let Some(mut child) = self.child.take() {
+                let _ = child.kill();
+                match child.try_wait() {
+                    Ok(Some(_)) => None,
+                    _ => Some(child),
+                }
+            } else {
+                None
+            };
+
+            // Drop writer channel and master while the reader thread is still draining so Windows ConPTY's
+            // ClosePseudoConsole cannot deadlock on an undrained output pipe.
+            drop(self.write_tx.take());
+            drop(self.master.take());
+
+            let _ = self.writer_thread.take();
+            let _ = self.reader_thread.take();
+
+            if let Some(child) = unreaped_child {
+                let pending = Arc::new(Mutex::new(Some(child)));
+                let pending_bg = Arc::clone(&pending);
+                match thread::Builder::new()
+                    .name("dax-pty-reaper".to_owned())
+                    .spawn(move || {
+                        if let Some(mut c) =
+                            pending_bg.lock().unwrap_or_else(|e| e.into_inner()).take()
+                        {
+                            let _ = c.wait();
+                        }
+                    }) {
+                    Ok(handle) => Some(handle),
+                    Err(_) => {
+                        if let Some(mut c) =
+                            pending.lock().unwrap_or_else(|e| e.into_inner()).take()
+                        {
+                            let _ = c.wait();
+                        }
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        };
+
+        reaper_handle
+    }
+
+    /// Cleanly terminate the child process tree and release native PTY handles without blocking the UI thread.
+    /// Idempotent.
+    pub fn kill(&mut self) {
+        let _ = self.kill_async();
+    }
+
+    /// Terminate the child process tree and wait (bounded) until teardown/reaping completes.
+    /// Used on app exit and tests to guarantee no orphaned child servers survive process exit.
+    pub fn kill_and_wait(&mut self) {
+        if let Some(handle) = self.kill_async() {
+            let _ = handle.join();
         }
-
-        // Detach worker threads; they exit once PTY pipes close.
-        let _ = self.writer_thread.take();
-        let _ = self.reader_thread.take();
     }
 }
 
@@ -542,5 +659,127 @@ mod tests {
 
         session.kill();
         assert!(!session.is_alive());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pty_session_kill_terminates_grandchild_process_tree() {
+        let profiles = discover_profiles();
+        let cmd_profile = profiles
+            .into_iter()
+            .find(|p| p.kind == ShellKind::Cmd && p.available)
+            .expect("CMD should be available on Windows");
+
+        let pid_path =
+            std::env::temp_dir().join(format!("dax_win_tree_test_{}.pid", std::process::id()));
+        let _ = std::fs::remove_file(&pid_path);
+
+        let mut session = PtySession::spawn(&cmd_profile, 100, 30, None, || {})
+            .expect("CMD PtySession::spawn failed");
+
+        let pid_str = pid_path.to_string_lossy().replace('\'', "''");
+        let launch = format!(
+            "powershell -NoProfile -NonInteractive -Command \"$PID | Set-Content -Path '{pid_str}'; Start-Sleep -Seconds 60\"\r\n"
+        );
+        session
+            .write_bytes(launch.as_bytes())
+            .expect("write_bytes failed");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut grandchild_pid: Option<u32> = None;
+        while Instant::now() < deadline {
+            let _ = session.try_read_all();
+            if let Ok(contents) = std::fs::read_to_string(&pid_path) {
+                if let Ok(pid) = contents.trim().parse::<u32>() {
+                    if pid > 0 {
+                        grandchild_pid = Some(pid);
+                        break;
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        let pid =
+            grandchild_pid.expect("Grandchild powershell process should have written its PID");
+        assert!(
+            process_tree::is_pid_alive(pid),
+            "Grandchild process {pid} should be alive before kill"
+        );
+
+        session.kill_and_wait();
+        assert!(!session.is_alive());
+
+        let exit_deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < exit_deadline && process_tree::is_pid_alive(pid) {
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        let _ = std::fs::remove_file(&pid_path);
+        assert!(
+            !process_tree::is_pid_alive(pid),
+            "Grandchild process {pid} should be terminated when PtySession is killed"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pty_session_kill_terminates_foreground_and_grandchild_processes() {
+        let profiles = discover_profiles();
+        let shell_profile = profiles
+            .into_iter()
+            .find(|p| (p.kind == ShellKind::Zsh || p.kind == ShellKind::Bash) && p.available)
+            .expect("Zsh or Bash should be available on Linux/macOS");
+
+        let pid_path =
+            std::env::temp_dir().join(format!("dax_unix_tree_test_{}.pid", std::process::id()));
+        let _ = std::fs::remove_file(&pid_path);
+
+        let mut session = PtySession::spawn(&shell_profile, 100, 30, None, || {})
+            .expect("Unix PtySession::spawn failed");
+
+        let pid_escaped = pid_path.to_string_lossy().replace('\'', "'\\''");
+        // Ignore SIGHUP to simulate a stubborn dev server (`yarn dev` / `node`) that requires
+        // process-group signaling + SIGTERM/SIGKILL escalation.
+        let launch =
+            format!("sh -c 'trap \"\" HUP; echo $$ > '\\''{pid_escaped}'\\''; exec sleep 60'\n");
+        session
+            .write_bytes(launch.as_bytes())
+            .expect("write_bytes failed");
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let mut grandchild_pid: Option<i32> = None;
+        while Instant::now() < deadline {
+            let _ = session.try_read_all();
+            if let Ok(contents) = std::fs::read_to_string(&pid_path) {
+                if let Ok(pid) = contents.trim().parse::<i32>() {
+                    if pid > 1 {
+                        grandchild_pid = Some(pid);
+                        break;
+                    }
+                }
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        let pid = grandchild_pid.expect("Grandchild sleep process should have written its PID");
+        assert!(
+            process_tree::is_pid_alive(pid),
+            "Grandchild process {pid} should be alive before kill"
+        );
+
+        session.kill_and_wait();
+        assert!(!session.is_alive());
+
+        let exit_deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < exit_deadline && process_tree::is_pid_alive(pid) {
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        let _ = std::fs::remove_file(&pid_path);
+        assert!(
+            !process_tree::is_pid_alive(pid),
+            "Grandchild process {pid} should be terminated when PtySession is killed"
+        );
     }
 }
