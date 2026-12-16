@@ -46,7 +46,7 @@ export const downloads = [
     os: 'Linux',
     arch: 'x86_64 · Wayland & X11',
     file: `daX-${dax.version}-linux-x86_64.deb`,
-    note: 'Native .deb or portable .tar.gz with per-user install.sh.',
+    note: '.deb for Debian and Ubuntu, or .tar.gz for compatible glibc-based distros.',
   },
 ];
 

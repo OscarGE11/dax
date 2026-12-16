@@ -1,6 +1,8 @@
 ---
+import { dax } from '../data/dax';
+
 interface Props { title: string; description?: string }
-const { title, description = 'daX — the fast, native Rust terminal for Windows & macOS.' } = Astro.props;
+const { title, description = `${dax.name} — ${dax.tagline}.` } = Astro.props;
 ---
 <!doctype html>
 <html lang="en">
