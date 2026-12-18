@@ -2,11 +2,15 @@
 //! and local path/link security validators for daX's native Markdown Viewer.
 
 pub mod highlight;
+pub mod selection;
 
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -23,10 +27,17 @@ pub const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct MarkdownDocument {
     pub raw: String,
-    pub blocks: Vec<Block>,
+    pub blocks: Vec<BlockNode>,
     pub toc: Vec<TocEntry>,
     pub word_count: usize,
     pub line_count: usize,
+}
+
+/// Top-level or nested Markdown block node paired with its exact byte range in `MarkdownDocument::raw`.
+#[derive(Debug, Clone)]
+pub struct BlockNode {
+    pub kind: Block,
+    pub range: Range<usize>,
 }
 
 /// Entry in the document Table of Contents sidebar.
@@ -47,22 +58,30 @@ pub enum TableAlign {
     Right,
 }
 
-/// Top-level or nested Markdown block node.
+/// Single cell inside a GFM table paired with its byte range in `MarkdownDocument::raw`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableCell {
+    pub inlines: Vec<InlineNode>,
+    pub range: Range<usize>,
+}
+
+/// Top-level or nested Markdown block kind.
 #[derive(Debug, Clone)]
 pub enum Block {
     Heading {
         level: u8,
         text: String,
         slug: String,
-        inlines: Vec<Inline>,
+        inlines: Vec<InlineNode>,
     },
-    Paragraph(Vec<Inline>),
+    Paragraph(Vec<InlineNode>),
     CodeBlock {
         lang: String,
         code: String,
+        code_raw_range: Range<usize>,
         highlighted: Vec<Vec<HighlightSpan>>,
     },
-    BlockQuote(Vec<Block>),
+    BlockQuote(Vec<BlockNode>),
     List {
         ordered: bool,
         start: u64,
@@ -70,8 +89,8 @@ pub enum Block {
     },
     Table {
         alignments: Vec<TableAlign>,
-        headers: Vec<Vec<Inline>>,
-        rows: Vec<Vec<Vec<Inline>>>,
+        headers: Vec<TableCell>,
+        rows: Vec<Vec<TableCell>>,
     },
     Image {
         alt: String,
@@ -85,7 +104,15 @@ pub enum Block {
 #[derive(Debug, Clone)]
 pub struct ListItem {
     pub task: Option<bool>,
-    pub blocks: Vec<Block>,
+    pub blocks: Vec<BlockNode>,
+    pub range: Range<usize>,
+}
+
+/// Inline rich-text node paired with its exact byte range in `MarkdownDocument::raw`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineNode {
+    pub kind: Inline,
+    pub range: Range<usize>,
 }
 
 /// Inline rich-text element inside a paragraph, heading, or table cell.
@@ -93,13 +120,13 @@ pub struct ListItem {
 pub enum Inline {
     Text(String),
     Code(String),
-    Strong(Vec<Inline>),
-    Emphasis(Vec<Inline>),
-    Strikethrough(Vec<Inline>),
+    Strong(Vec<InlineNode>),
+    Emphasis(Vec<InlineNode>),
+    Strikethrough(Vec<InlineNode>),
     Link {
         url: String,
         title: String,
-        children: Vec<Inline>,
+        children: Vec<InlineNode>,
     },
     Image {
         alt: String,
@@ -398,15 +425,15 @@ pub fn slugify(text: &str) -> String {
 }
 
 /// Flatten inline nodes into plain text (for TOC labels, image alt text, and search).
-pub fn inlines_to_plain_text(inlines: &[Inline]) -> String {
+pub fn inlines_to_plain_text(inlines: &[InlineNode]) -> String {
     let mut out = String::new();
     append_inlines_text(inlines, &mut out);
     out
 }
 
-fn append_inlines_text(inlines: &[Inline], out: &mut String) {
-    for inline in inlines {
-        match inline {
+fn append_inlines_text(inlines: &[InlineNode], out: &mut String) {
+    for node in inlines {
+        match &node.kind {
             Inline::Text(t) | Inline::Code(t) => out.push_str(t),
             Inline::Strong(c) | Inline::Emphasis(c) | Inline::Strikethrough(c) => {
                 append_inlines_text(c, out);
@@ -442,25 +469,25 @@ fn append_block_text(block: &Block, out: &mut String) {
         }
         Block::BlockQuote(children) => {
             for b in children {
-                append_block_text(b, out);
+                append_block_text(&b.kind, out);
             }
         }
         Block::List { items, .. } => {
             for item in items {
                 for b in &item.blocks {
-                    append_block_text(b, out);
+                    append_block_text(&b.kind, out);
                 }
             }
         }
         Block::Table { headers, rows, .. } => {
             for cell in headers {
-                append_inlines_text(cell, out);
+                append_inlines_text(&cell.inlines, out);
                 out.push(' ');
             }
             out.push('\n');
             for row in rows {
                 for cell in row {
-                    append_inlines_text(cell, out);
+                    append_inlines_text(&cell.inlines, out);
                     out.push(' ');
                 }
                 out.push('\n');
@@ -488,7 +515,7 @@ pub fn search_document(doc: &MarkdownDocument, query: &str) -> (Vec<SearchMatch>
     let mut matches = Vec::new();
     let mut total = 0usize;
     for (idx, block) in doc.blocks.iter().enumerate() {
-        let hay = block_to_plain_text(block).to_ascii_lowercase();
+        let hay = block_to_plain_text(&block.kind).to_ascii_lowercase();
         let count = hay.matches(&needle).count();
         if count > 0 {
             total += count;
@@ -501,56 +528,209 @@ pub fn search_document(doc: &MarkdownDocument, query: &str) -> (Vec<SearchMatch>
     (matches, total)
 }
 
+/// Request sent to the background `MarkdownLoader` worker thread.
+#[derive(Debug, Clone)]
+pub struct MarkdownLoadRequest {
+    pub tab_id: u64,
+    pub generation: u64,
+    pub path: PathBuf,
+    pub is_auto_reload: bool,
+    /// When set, the worker checks the file's `mtime` first and skips reading/parsing
+    /// if the timestamp matches (non-blocking live file watching).
+    pub if_modified_since: Option<SystemTime>,
+}
+
+/// Outcome returned by the background `MarkdownLoader` worker thread.
+#[derive(Debug)]
+pub enum MarkdownLoadOutcome {
+    Unchanged,
+    Loaded {
+        path: PathBuf,
+        doc: Arc<MarkdownDocument>,
+        modified: Option<SystemTime>,
+    },
+    Error(String),
+}
+
+/// Completed load result correlated by `(tab_id, generation)` so stale loads are safely ignored.
+#[derive(Debug)]
+pub struct MarkdownLoadResult {
+    pub tab_id: u64,
+    pub generation: u64,
+    pub is_auto_reload: bool,
+    pub outcome: MarkdownLoadOutcome,
+}
+
+/// Non-blocking background file-reader and Markdown parser worker (zero UI dependency).
+pub struct MarkdownLoader {
+    req_tx: SyncSender<MarkdownLoadRequest>,
+    res_rx: Receiver<MarkdownLoadResult>,
+}
+
+impl MarkdownLoader {
+    /// Spawn a dedicated background worker thread that reads, checks mtime, and parses Markdown
+    /// files off the UI thread, invoking `on_ready` whenever a result is queued.
+    pub fn start(on_ready: impl Fn() + Send + 'static) -> Option<Self> {
+        let (req_tx, req_rx) = mpsc::sync_channel::<MarkdownLoadRequest>(32);
+        let (res_tx, res_rx) = mpsc::channel::<MarkdownLoadResult>();
+        std::thread::Builder::new()
+            .name("dax-md-loader".to_owned())
+            .spawn(move || {
+                while let Ok(req) = req_rx.recv() {
+                    let outcome = process_load_request(&req);
+                    if res_tx
+                        .send(MarkdownLoadResult {
+                            tab_id: req.tab_id,
+                            generation: req.generation,
+                            is_auto_reload: req.is_auto_reload,
+                            outcome,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                    on_ready();
+                }
+            })
+            .ok()?;
+        Some(Self { req_tx, res_rx })
+    }
+
+    /// Queue a non-blocking Markdown load or mtime-check request.
+    pub fn enqueue(&self, req: MarkdownLoadRequest) -> bool {
+        self.req_tx.try_send(req).is_ok()
+    }
+
+    /// Non-blocking drain of all completed load results.
+    pub fn drain_results(&self) -> Vec<MarkdownLoadResult> {
+        let mut results = Vec::new();
+        while let Ok(res) = self.res_rx.try_recv() {
+            results.push(res);
+        }
+        results
+    }
+}
+
+fn process_load_request(req: &MarkdownLoadRequest) -> MarkdownLoadOutcome {
+    if let Some(prev_mtime) = req.if_modified_since {
+        let Ok(resolved) = resolve_safe_local_path(&req.path) else {
+            return MarkdownLoadOutcome::Unchanged;
+        };
+        let Ok(meta) = fs::metadata(&resolved) else {
+            return MarkdownLoadOutcome::Unchanged;
+        };
+        let Ok(cur_mtime) = meta.modified() else {
+            return MarkdownLoadOutcome::Unchanged;
+        };
+        if cur_mtime == prev_mtime {
+            return MarkdownLoadOutcome::Unchanged;
+        }
+    }
+
+    match load_markdown_file(&req.path) {
+        Ok((resolved, content, modified)) => MarkdownLoadOutcome::Loaded {
+            path: resolved,
+            doc: Arc::new(parse_markdown(&content)),
+            modified,
+        },
+        Err(err) => MarkdownLoadOutcome::Error(err),
+    }
+}
+
 enum Container {
-    Document(Vec<Block>),
+    Document(Vec<BlockNode>),
     Heading {
         level: u8,
-        inlines: Vec<Inline>,
+        inlines: Vec<InlineNode>,
+        start: usize,
     },
-    Paragraph(Vec<Inline>),
-    BlockQuote(Vec<Block>),
+    Paragraph {
+        inlines: Vec<InlineNode>,
+        start: usize,
+    },
+    BlockQuote {
+        blocks: Vec<BlockNode>,
+        start: usize,
+    },
     List {
         ordered: bool,
-        start: u64,
+        start_num: u64,
         items: Vec<ListItem>,
+        start: usize,
     },
     ListItem {
         task: Option<bool>,
-        blocks: Vec<Block>,
-        pending_inlines: Vec<Inline>,
+        blocks: Vec<BlockNode>,
+        pending_inlines: Vec<InlineNode>,
+        start: usize,
     },
     CodeBlock {
         lang: String,
         code: String,
+        code_raw_range: Option<Range<usize>>,
+        start: usize,
     },
     Table {
         alignments: Vec<TableAlign>,
-        headers: Vec<Vec<Inline>>,
-        rows: Vec<Vec<Vec<Inline>>>,
+        headers: Vec<TableCell>,
+        rows: Vec<Vec<TableCell>>,
         in_head: bool,
+        start: usize,
     },
     TableRow {
-        cells: Vec<Vec<Inline>>,
+        cells: Vec<TableCell>,
     },
     TableCell {
-        inlines: Vec<Inline>,
+        inlines: Vec<InlineNode>,
+        start: usize,
     },
-    Strong(Vec<Inline>),
-    Emphasis(Vec<Inline>),
-    Strikethrough(Vec<Inline>),
+    Strong {
+        children: Vec<InlineNode>,
+        start: usize,
+    },
+    Emphasis {
+        children: Vec<InlineNode>,
+        start: usize,
+    },
+    Strikethrough {
+        children: Vec<InlineNode>,
+        start: usize,
+    },
     Link {
         url: String,
         title: String,
-        children: Vec<Inline>,
+        children: Vec<InlineNode>,
+        start: usize,
     },
     Image {
         url: String,
         title: String,
-        alt_inlines: Vec<Inline>,
+        alt_inlines: Vec<InlineNode>,
+        start: usize,
     },
 }
 
-/// Parse GitHub-Flavored Markdown into a render-ready `MarkdownDocument`.
+fn span_range(start: usize, end_range: Range<usize>, raw_len: usize) -> Range<usize> {
+    let s = start.min(raw_len);
+    let e = end_range.end.max(s).min(raw_len);
+    s..e
+}
+
+fn inlines_span(inlines: &[InlineNode], fallback_start: usize, raw_len: usize) -> Range<usize> {
+    match (inlines.first(), inlines.last()) {
+        (Some(first), Some(last)) => {
+            let s = first.range.start.min(raw_len);
+            let e = last.range.end.max(s).min(raw_len);
+            s..e
+        }
+        _ => {
+            let s = fallback_start.min(raw_len);
+            s..s
+        }
+    }
+}
+
+/// Parse GitHub-Flavored Markdown into a render-ready `MarkdownDocument` with exact source offsets.
 pub fn parse_markdown(raw: &str) -> MarkdownDocument {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
@@ -558,19 +738,27 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_HEADING_ATTRIBUTES);
 
-    let parser = Parser::new_ext(raw, options);
+    let raw_len = raw.len();
+    let parser = Parser::new_ext(raw, options).into_offset_iter();
     let mut stack: Vec<Container> = vec![Container::Document(Vec::new())];
     let mut slug_counts: HashMap<String, usize> = HashMap::new();
 
-    for event in parser {
+    for (event, range) in parser {
         match event {
             Event::Start(tag) => match tag {
-                Tag::Paragraph => stack.push(Container::Paragraph(Vec::new())),
+                Tag::Paragraph => stack.push(Container::Paragraph {
+                    inlines: Vec::new(),
+                    start: range.start,
+                }),
                 Tag::Heading { level, .. } => stack.push(Container::Heading {
                     level: heading_level_u8(level),
                     inlines: Vec::new(),
+                    start: range.start,
                 }),
-                Tag::BlockQuote(_) => stack.push(Container::BlockQuote(Vec::new())),
+                Tag::BlockQuote(_) => stack.push(Container::BlockQuote {
+                    blocks: Vec::new(),
+                    start: range.start,
+                }),
                 Tag::CodeBlock(kind) => {
                     let lang = match kind {
                         CodeBlockKind::Fenced(info) => info.to_string(),
@@ -579,23 +767,28 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
                     stack.push(Container::CodeBlock {
                         lang,
                         code: String::new(),
+                        code_raw_range: None,
+                        start: range.start,
                     });
                 }
-                Tag::List(start) => stack.push(Container::List {
-                    ordered: start.is_some(),
-                    start: start.unwrap_or(1),
+                Tag::List(start_num) => stack.push(Container::List {
+                    ordered: start_num.is_some(),
+                    start_num: start_num.unwrap_or(1),
                     items: Vec::new(),
+                    start: range.start,
                 }),
                 Tag::Item => stack.push(Container::ListItem {
                     task: None,
                     blocks: Vec::new(),
                     pending_inlines: Vec::new(),
+                    start: range.start,
                 }),
                 Tag::Table(aligns) => stack.push(Container::Table {
                     alignments: aligns.into_iter().map(convert_align).collect(),
                     headers: Vec::new(),
                     rows: Vec::new(),
                     in_head: false,
+                    start: range.start,
                 }),
                 Tag::TableHead => {
                     if let Some(Container::Table { in_head, .. }) = stack.last_mut() {
@@ -606,16 +799,27 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
                 Tag::TableRow => stack.push(Container::TableRow { cells: Vec::new() }),
                 Tag::TableCell => stack.push(Container::TableCell {
                     inlines: Vec::new(),
+                    start: range.start,
                 }),
-                Tag::Strong => stack.push(Container::Strong(Vec::new())),
-                Tag::Emphasis => stack.push(Container::Emphasis(Vec::new())),
-                Tag::Strikethrough => stack.push(Container::Strikethrough(Vec::new())),
+                Tag::Strong => stack.push(Container::Strong {
+                    children: Vec::new(),
+                    start: range.start,
+                }),
+                Tag::Emphasis => stack.push(Container::Emphasis {
+                    children: Vec::new(),
+                    start: range.start,
+                }),
+                Tag::Strikethrough => stack.push(Container::Strikethrough {
+                    children: Vec::new(),
+                    start: range.start,
+                }),
                 Tag::Link {
                     dest_url, title, ..
                 } => stack.push(Container::Link {
                     url: dest_url.to_string(),
                     title: title.to_string(),
                     children: Vec::new(),
+                    start: range.start,
                 }),
                 Tag::Image {
                     dest_url, title, ..
@@ -623,15 +827,17 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
                     url: dest_url.to_string(),
                     title: title.to_string(),
                     alt_inlines: Vec::new(),
+                    start: range.start,
                 }),
                 _ => {}
             },
             Event::End(tag_end) => match tag_end {
                 TagEnd::Paragraph => {
-                    if let Some(Container::Paragraph(inlines)) = stack.pop() {
+                    if let Some(Container::Paragraph { inlines, start }) = stack.pop() {
+                        let node_range = span_range(start, range, raw_len);
                         // Promote standalone image paragraphs to dedicated Image blocks
-                        let block = if inlines.len() == 1 {
-                            if let Inline::Image { alt, url } = &inlines[0] {
+                        let kind = if inlines.len() == 1 {
+                            if let Inline::Image { alt, url } = &inlines[0].kind {
                                 Block::Image {
                                     alt: alt.clone(),
                                     url: url.clone(),
@@ -643,11 +849,23 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
                         } else {
                             Block::Paragraph(inlines)
                         };
-                        push_block(&mut stack, block);
+                        push_block(
+                            &mut stack,
+                            BlockNode {
+                                kind,
+                                range: node_range,
+                            },
+                            raw_len,
+                        );
                     }
                 }
                 TagEnd::Heading(_) => {
-                    if let Some(Container::Heading { level, inlines }) = stack.pop() {
+                    if let Some(Container::Heading {
+                        level,
+                        inlines,
+                        start,
+                    }) = stack.pop()
+                    {
                         let text = inlines_to_plain_text(&inlines);
                         let base_slug = slugify(&text);
                         let count = slug_counts.entry(base_slug.clone()).or_insert(0);
@@ -659,50 +877,84 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
                         *count += 1;
                         push_block(
                             &mut stack,
-                            Block::Heading {
-                                level,
-                                text,
-                                slug,
-                                inlines,
+                            BlockNode {
+                                kind: Block::Heading {
+                                    level,
+                                    text,
+                                    slug,
+                                    inlines,
+                                },
+                                range: span_range(start, range, raw_len),
                             },
+                            raw_len,
                         );
                     }
                 }
                 TagEnd::BlockQuote(_) => {
-                    if let Some(Container::BlockQuote(blocks)) = stack.pop() {
-                        push_block(&mut stack, Block::BlockQuote(blocks));
+                    if let Some(Container::BlockQuote { blocks, start }) = stack.pop() {
+                        push_block(
+                            &mut stack,
+                            BlockNode {
+                                kind: Block::BlockQuote(blocks),
+                                range: span_range(start, range, raw_len),
+                            },
+                            raw_len,
+                        );
                     }
                 }
                 TagEnd::CodeBlock => {
-                    if let Some(Container::CodeBlock { lang, mut code }) = stack.pop() {
+                    if let Some(Container::CodeBlock {
+                        lang,
+                        mut code,
+                        code_raw_range,
+                        start,
+                    }) = stack.pop()
+                    {
+                        let mut inner_range = code_raw_range
+                            .unwrap_or_else(|| span_range(start, range.clone(), raw_len));
                         if code.ends_with('\n') {
                             code.pop();
+                            if inner_range.end > inner_range.start
+                                && raw.as_bytes().get(inner_range.end - 1) == Some(&b'\n')
+                            {
+                                inner_range.end -= 1;
+                            }
                         }
                         let highlighted = highlight_code(&code, &lang);
                         push_block(
                             &mut stack,
-                            Block::CodeBlock {
-                                lang,
-                                code,
-                                highlighted,
+                            BlockNode {
+                                kind: Block::CodeBlock {
+                                    lang,
+                                    code,
+                                    code_raw_range: inner_range,
+                                    highlighted,
+                                },
+                                range: span_range(start, range, raw_len),
                             },
+                            raw_len,
                         );
                     }
                 }
                 TagEnd::List(_) => {
                     if let Some(Container::List {
                         ordered,
-                        start,
+                        start_num,
                         items,
+                        start,
                     }) = stack.pop()
                     {
                         push_block(
                             &mut stack,
-                            Block::List {
-                                ordered,
-                                start,
-                                items,
+                            BlockNode {
+                                kind: Block::List {
+                                    ordered,
+                                    start: start_num,
+                                    items,
+                                },
+                                range: span_range(start, range, raw_len),
                             },
+                            raw_len,
                         );
                     }
                 }
@@ -711,13 +963,23 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
                         task,
                         mut blocks,
                         pending_inlines,
+                        start,
                     }) = stack.pop()
                     {
                         if !pending_inlines.is_empty() {
-                            blocks.push(Block::Paragraph(pending_inlines));
+                            let para_range = inlines_span(&pending_inlines, start, raw_len);
+                            blocks.push(BlockNode {
+                                kind: Block::Paragraph(pending_inlines),
+                                range: para_range,
+                            });
                         }
+                        let item_range = span_range(start, range, raw_len);
                         if let Some(Container::List { items, .. }) = stack.last_mut() {
-                            items.push(ListItem { task, blocks });
+                            items.push(ListItem {
+                                task,
+                                blocks,
+                                range: item_range,
+                            });
                         }
                     }
                 }
@@ -750,9 +1012,13 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
                     }
                 }
                 TagEnd::TableCell => {
-                    if let Some(Container::TableCell { inlines }) = stack.pop() {
+                    if let Some(Container::TableCell { inlines, start }) = stack.pop() {
+                        let cell_range = span_range(start, range, raw_len);
                         if let Some(Container::TableRow { cells }) = stack.last_mut() {
-                            cells.push(inlines);
+                            cells.push(TableCell {
+                                inlines,
+                                range: cell_range,
+                            });
                         }
                     }
                 }
@@ -761,32 +1027,55 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
                         alignments,
                         headers,
                         rows,
+                        start,
                         ..
                     }) = stack.pop()
                     {
                         push_block(
                             &mut stack,
-                            Block::Table {
-                                alignments,
-                                headers,
-                                rows,
+                            BlockNode {
+                                kind: Block::Table {
+                                    alignments,
+                                    headers,
+                                    rows,
+                                },
+                                range: span_range(start, range, raw_len),
                             },
+                            raw_len,
                         );
                     }
                 }
                 TagEnd::Strong => {
-                    if let Some(Container::Strong(children)) = stack.pop() {
-                        push_inline(&mut stack, Inline::Strong(children));
+                    if let Some(Container::Strong { children, start }) = stack.pop() {
+                        push_inline(
+                            &mut stack,
+                            InlineNode {
+                                kind: Inline::Strong(children),
+                                range: span_range(start, range, raw_len),
+                            },
+                        );
                     }
                 }
                 TagEnd::Emphasis => {
-                    if let Some(Container::Emphasis(children)) = stack.pop() {
-                        push_inline(&mut stack, Inline::Emphasis(children));
+                    if let Some(Container::Emphasis { children, start }) = stack.pop() {
+                        push_inline(
+                            &mut stack,
+                            InlineNode {
+                                kind: Inline::Emphasis(children),
+                                range: span_range(start, range, raw_len),
+                            },
+                        );
                     }
                 }
                 TagEnd::Strikethrough => {
-                    if let Some(Container::Strikethrough(children)) = stack.pop() {
-                        push_inline(&mut stack, Inline::Strikethrough(children));
+                    if let Some(Container::Strikethrough { children, start }) = stack.pop() {
+                        push_inline(
+                            &mut stack,
+                            InlineNode {
+                                kind: Inline::Strikethrough(children),
+                                range: span_range(start, range, raw_len),
+                            },
+                        );
                     }
                 }
                 TagEnd::Link => {
@@ -794,14 +1083,18 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
                         url,
                         title,
                         children,
+                        start,
                     }) = stack.pop()
                     {
                         push_inline(
                             &mut stack,
-                            Inline::Link {
-                                url,
-                                title,
-                                children,
+                            InlineNode {
+                                kind: Inline::Link {
+                                    url,
+                                    title,
+                                    children,
+                                },
+                                range: span_range(start, range, raw_len),
                             },
                         );
                     }
@@ -811,36 +1104,97 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
                         url,
                         title: _title,
                         alt_inlines,
+                        start,
                     }) = stack.pop()
                     {
                         let alt = inlines_to_plain_text(&alt_inlines);
-                        push_inline(&mut stack, Inline::Image { alt, url });
+                        push_inline(
+                            &mut stack,
+                            InlineNode {
+                                kind: Inline::Image { alt, url },
+                                range: span_range(start, range, raw_len),
+                            },
+                        );
                     }
                 }
                 _ => {}
             },
             Event::Text(text) => {
-                if let Some(Container::CodeBlock { code, .. }) = stack.last_mut() {
+                if let Some(Container::CodeBlock {
+                    code,
+                    code_raw_range,
+                    ..
+                }) = stack.last_mut()
+                {
                     code.push_str(&text);
+                    match code_raw_range {
+                        Some(existing) => {
+                            existing.start = existing.start.min(range.start);
+                            existing.end = existing.end.max(range.end);
+                        }
+                        None => {
+                            *code_raw_range =
+                                Some(range.start.min(raw_len)..range.end.min(raw_len));
+                        }
+                    }
                 } else {
-                    push_inline(&mut stack, Inline::Text(text.to_string()));
+                    push_inline(
+                        &mut stack,
+                        InlineNode {
+                            kind: Inline::Text(text.to_string()),
+                            range: span_range(range.start, range, raw_len),
+                        },
+                    );
                 }
             }
             Event::Code(code) => {
-                push_inline(&mut stack, Inline::Code(code.to_string()));
+                push_inline(
+                    &mut stack,
+                    InlineNode {
+                        kind: Inline::Code(code.to_string()),
+                        range: span_range(range.start, range, raw_len),
+                    },
+                );
             }
             Event::SoftBreak => {
-                if let Some(Container::CodeBlock { code, .. }) = stack.last_mut() {
+                if let Some(Container::CodeBlock {
+                    code,
+                    code_raw_range,
+                    ..
+                }) = stack.last_mut()
+                {
                     code.push('\n');
+                    if let Some(existing) = code_raw_range {
+                        existing.end = existing.end.max(range.end.min(raw_len));
+                    }
                 } else {
-                    push_inline(&mut stack, Inline::SoftBreak);
+                    push_inline(
+                        &mut stack,
+                        InlineNode {
+                            kind: Inline::SoftBreak,
+                            range: span_range(range.start, range, raw_len),
+                        },
+                    );
                 }
             }
             Event::HardBreak => {
-                push_inline(&mut stack, Inline::HardBreak);
+                push_inline(
+                    &mut stack,
+                    InlineNode {
+                        kind: Inline::HardBreak,
+                        range: span_range(range.start, range, raw_len),
+                    },
+                );
             }
             Event::Rule => {
-                push_block(&mut stack, Block::ThematicBreak);
+                push_block(
+                    &mut stack,
+                    BlockNode {
+                        kind: Block::ThematicBreak,
+                        range: span_range(range.start, range, raw_len),
+                    },
+                    raw_len,
+                );
             }
             Event::TaskListMarker(checked) => {
                 for frame in stack.iter_mut().rev() {
@@ -866,7 +1220,7 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
     for (idx, block) in blocks.iter().enumerate() {
         if let Block::Heading {
             level, text, slug, ..
-        } = block
+        } = &block.kind
         {
             toc.push(TocEntry {
                 level: *level,
@@ -893,21 +1247,26 @@ pub fn parse_markdown(raw: &str) -> MarkdownDocument {
     }
 }
 
-fn push_block(stack: &mut [Container], block: Block) {
+fn push_block(stack: &mut [Container], block: BlockNode, raw_len: usize) {
     for frame in stack.iter_mut().rev() {
         match frame {
-            Container::Document(blocks) | Container::BlockQuote(blocks) => {
+            Container::Document(blocks) | Container::BlockQuote { blocks, .. } => {
                 blocks.push(block);
                 return;
             }
             Container::ListItem {
                 blocks,
                 pending_inlines,
+                start,
                 ..
             } => {
                 if !pending_inlines.is_empty() {
                     let flushed = std::mem::take(pending_inlines);
-                    blocks.push(Block::Paragraph(flushed));
+                    let para_range = inlines_span(&flushed, *start, raw_len);
+                    blocks.push(BlockNode {
+                        kind: Block::Paragraph(flushed),
+                        range: para_range,
+                    });
                 }
                 blocks.push(block);
                 return;
@@ -917,15 +1276,15 @@ fn push_block(stack: &mut [Container], block: Block) {
     }
 }
 
-fn push_inline(stack: &mut [Container], inline: Inline) {
+fn push_inline(stack: &mut [Container], inline: InlineNode) {
     for frame in stack.iter_mut().rev() {
         match frame {
-            Container::Paragraph(v)
+            Container::Paragraph { inlines: v, .. }
             | Container::Heading { inlines: v, .. }
-            | Container::TableCell { inlines: v }
-            | Container::Strong(v)
-            | Container::Emphasis(v)
-            | Container::Strikethrough(v)
+            | Container::TableCell { inlines: v, .. }
+            | Container::Strong { children: v, .. }
+            | Container::Emphasis { children: v, .. }
+            | Container::Strikethrough { children: v, .. }
             | Container::Link { children: v, .. }
             | Container::Image { alt_inlines: v, .. }
             | Container::ListItem {
@@ -993,19 +1352,19 @@ fn demo() {}
         assert_eq!(doc.toc[2].slug, "table");
 
         assert!(doc.blocks.iter().any(|b| matches!(
-            b,
+            &b.kind,
             Block::List { items, .. }
                 if items.len() == 2 && items[0].task == Some(true) && items[1].task == Some(false)
         )));
         assert!(doc.blocks.iter().any(|b| matches!(
-            b,
+            &b.kind,
             Block::Table { headers, rows, alignments }
                 if headers.len() == 2
                     && rows.len() == 1
                     && alignments == &[TableAlign::Left, TableAlign::Right]
         )));
         assert!(doc.blocks.iter().any(|b| matches!(
-            b,
+            &b.kind,
             Block::CodeBlock { lang, highlighted, .. } if lang == "rust" && !highlighted.is_empty()
         )));
     }
@@ -1124,6 +1483,131 @@ fn demo() {}
         assert!(resolved.is_file());
         assert_eq!(content, "# Title\nBody\n");
         assert!(mtime.is_some());
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn parser_tracks_exact_source_ranges_for_blocks_and_inlines() {
+        let src = "\
+# Título 🚀
+
+Texto con **negrita**, *cursiva*, `código` y [daX](https://dax.dev).
+
+- [x] Primer ítem
+- [ ] Segundo ítem
+
+> Cita importante
+
+```rust
+let x = 42;
+println!(\"{x}\");
+```
+";
+        let doc = parse_markdown(src);
+        assert_eq!(&doc.raw[doc.blocks[0].range.clone()], "# Título 🚀\n");
+        assert!(doc.raw[doc.blocks[1].range.clone()].starts_with("Texto con **negrita**"));
+        assert!(doc.raw[doc.blocks[1].range.clone()].contains("[daX](https://dax.dev)."));
+
+        let list = &doc.blocks[2];
+        assert!(doc.raw[list.range.clone()].starts_with("- [x] Primer ítem"));
+        if let Block::List { items, .. } = &list.kind {
+            assert_eq!(
+                doc.raw[items[0].range.clone()].trim_end_matches('\n'),
+                "- [x] Primer ítem"
+            );
+            assert_eq!(
+                doc.raw[items[1].range.clone()].trim_end_matches('\n'),
+                "- [ ] Segundo ítem"
+            );
+        } else {
+            panic!("expected list block");
+        }
+
+        let quote = &doc.blocks[3];
+        assert!(doc.raw[quote.range.clone()].starts_with("> Cita importante"));
+
+        let code = &doc.blocks[4];
+        assert!(doc.raw[code.range.clone()].starts_with("```rust\n"));
+        if let Block::CodeBlock {
+            code_raw_range,
+            code: body,
+            ..
+        } = &code.kind
+        {
+            assert_eq!(&doc.raw[code_raw_range.clone()], body.as_str());
+        } else {
+            panic!("expected code block");
+        }
+    }
+
+    #[test]
+    fn background_markdown_loader_parses_off_thread_and_skips_unchanged_mtime() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        let tmp =
+            std::env::temp_dir().join(format!("dax_md_loader_test_{}.md", std::process::id()));
+        fs::write(&tmp, "# Async\n\nLoaded in **background**.\n").unwrap();
+
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_clone = Arc::clone(&wakes);
+        let loader = MarkdownLoader::start(move || {
+            wakes_clone.fetch_add(1, Ordering::SeqCst);
+        })
+        .expect("loader thread should spawn");
+
+        assert!(loader.enqueue(MarkdownLoadRequest {
+            tab_id: 7,
+            generation: 1,
+            path: tmp.clone(),
+            is_auto_reload: false,
+            if_modified_since: None,
+        }));
+
+        let mut loaded_mtime = None;
+        for _ in 0..80 {
+            let results = loader.drain_results();
+            if let Some(res) = results.into_iter().next() {
+                assert_eq!(res.tab_id, 7);
+                assert_eq!(res.generation, 1);
+                match res.outcome {
+                    MarkdownLoadOutcome::Loaded { doc, modified, .. } => {
+                        assert_eq!(doc.toc.len(), 1);
+                        assert_eq!(doc.toc[0].text, "Async");
+                        loaded_mtime = modified;
+                        break;
+                    }
+                    other => panic!("expected Loaded, got {other:?}"),
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(loaded_mtime.is_some(), "expected background load result");
+        assert!(wakes.load(Ordering::SeqCst) >= 1);
+
+        // Request with matching mtime should short-circuit as Unchanged.
+        assert!(loader.enqueue(MarkdownLoadRequest {
+            tab_id: 7,
+            generation: 2,
+            path: tmp.clone(),
+            is_auto_reload: true,
+            if_modified_since: loaded_mtime,
+        }));
+        let mut saw_unchanged = false;
+        for _ in 0..80 {
+            for res in loader.drain_results() {
+                if res.generation == 2 {
+                    assert!(matches!(res.outcome, MarkdownLoadOutcome::Unchanged));
+                    saw_unchanged = true;
+                }
+            }
+            if saw_unchanged {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(saw_unchanged, "expected Unchanged outcome for same mtime");
+
         let _ = fs::remove_file(&tmp);
     }
 }

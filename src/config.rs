@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::agents::{normalize_agent_id, resolve_agent_profiles, AgentProfile};
 use crate::shell::{
     dax_config_dir, dax_config_dir_checked, ensure_private_dir, write_managed_file,
 };
@@ -19,6 +20,9 @@ const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 pub struct AppConfig {
     /// Preferred default shell profile (`None` means automatic OS default).
     pub default_shell: Option<ShellKind>,
+    /// Optional custom CLI agent targets (`[[agents]]`). When empty, built-in presets
+    /// (`claude`, `agy`, `codex`) are used via [`AppConfig::effective_agents`].
+    pub agents: Vec<AgentProfile>,
 }
 
 /// Full path to the user's `settings.toml` file.
@@ -67,31 +71,109 @@ impl AppConfig {
         Ok(())
     }
 
+    /// Return the resolved list of CLI agents (configured `[[agents]]`, or built-in defaults).
+    pub fn effective_agents(&self) -> Vec<AgentProfile> {
+        resolve_agent_profiles(&self.agents)
+    }
+
     /// Serialize settings to a clean, human-readable TOML file.
     pub fn serialize(&self) -> String {
         let shell_val = match self.default_shell {
             Some(kind) => kind.config_id(),
             None => "auto",
         };
-        format!("# daX terminal settings\ndefault_shell = \"{shell_val}\"\n")
+        let mut out = format!("# daX terminal settings\ndefault_shell = \"{shell_val}\"\n");
+        for agent in &self.agents {
+            if !agent.is_valid() {
+                continue;
+            }
+            out.push_str("\n[[agents]]\n");
+            out.push_str(&format!("id = \"{}\"\n", escape_toml_str(&agent.id)));
+            out.push_str(&format!("label = \"{}\"\n", escape_toml_str(&agent.label)));
+            out.push_str(&format!(
+                "command = \"{}\"\n",
+                escape_toml_str(&agent.command)
+            ));
+            if !agent.args.is_empty() {
+                out.push_str(&format!("args = {}\n", format_toml_str_array(&agent.args)));
+            }
+            if !agent.match_keywords.is_empty() {
+                out.push_str(&format!(
+                    "match_keywords = {}\n",
+                    format_toml_str_array(&agent.match_keywords)
+                ));
+            }
+            out.push_str(&format!("auto_submit = {}\n", agent.auto_submit));
+        }
+        out
     }
 
-    /// Parse settings from TOML-compatible `key = value` lines.
+    /// Parse settings from TOML-compatible `key = value` lines and optional `[[agents]]` tables.
     /// Unknown keys, comments, and invalid values are ignored gracefully.
     pub fn parse(content: &str) -> Self {
         let mut cfg = Self::default();
+        let mut in_agent_section = false;
+        let mut current_agent: Option<PartialAgent> = None;
+
+        let flush_agent = |current: &mut Option<PartialAgent>, agents: &mut Vec<AgentProfile>| {
+            if let Some(partial) = current.take() {
+                if let Some(profile) = partial.finish() {
+                    agents.push(profile);
+                }
+            }
+        };
+
         for raw_line in content.lines() {
             let line = strip_inline_comment(raw_line).trim();
-            if line.is_empty() || line.starts_with('[') {
+            if line.is_empty() {
+                continue;
+            }
+            if line.starts_with('[') {
+                flush_agent(&mut current_agent, &mut cfg.agents);
+                if line == "[[agents]]" {
+                    in_agent_section = true;
+                    current_agent = Some(PartialAgent::default());
+                } else {
+                    in_agent_section = false;
+                }
                 continue;
             }
             let Some((raw_key, raw_val)) = line.split_once('=') else {
                 continue;
             };
             let key = raw_key.trim();
-            let val = unquote_value(raw_val.trim());
+            let raw_val = raw_val.trim();
 
-            if key == "default_shell" {
+            if in_agent_section {
+                if let Some(agent) = current_agent.as_mut() {
+                    match key {
+                        "id" => agent.id = Some(unescape_toml_str(unquote_value(raw_val))),
+                        "label" => agent.label = Some(unescape_toml_str(unquote_value(raw_val))),
+                        "command" => {
+                            agent.command = Some(unescape_toml_str(unquote_value(raw_val)))
+                        }
+                        "args" => {
+                            if let Some(items) = parse_toml_str_array(raw_val) {
+                                agent.args = items;
+                            }
+                        }
+                        "match_keywords" => {
+                            if let Some(items) = parse_toml_str_array(raw_val) {
+                                agent.match_keywords = Some(items);
+                            }
+                        }
+                        "auto_submit" => {
+                            if raw_val.eq_ignore_ascii_case("true") {
+                                agent.auto_submit = Some(true);
+                            } else if raw_val.eq_ignore_ascii_case("false") {
+                                agent.auto_submit = Some(false);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            } else if key == "default_shell" {
+                let val = unquote_value(raw_val);
                 if val.is_empty() || val.eq_ignore_ascii_case("auto") {
                     cfg.default_shell = None;
                 } else {
@@ -99,8 +181,168 @@ impl AppConfig {
                 }
             }
         }
+        flush_agent(&mut current_agent, &mut cfg.agents);
         cfg
     }
+}
+
+#[derive(Default)]
+struct PartialAgent {
+    id: Option<String>,
+    label: Option<String>,
+    command: Option<String>,
+    args: Vec<String>,
+    match_keywords: Option<Vec<String>>,
+    auto_submit: Option<bool>,
+}
+
+impl PartialAgent {
+    fn finish(self) -> Option<AgentProfile> {
+        let command = self.command?.trim().to_owned();
+        if command.is_empty() {
+            return None;
+        }
+        let raw_id = self
+            .id
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| self.label.clone())
+            .unwrap_or_else(|| command.clone());
+        let id = normalize_agent_id(&raw_id);
+        if id.is_empty() {
+            return None;
+        }
+        let label = self.label.unwrap_or_default();
+        let mut profile = AgentProfile::new(id, label, command);
+        profile.args = self.args;
+        if let Some(kws) = self.match_keywords {
+            let cleaned: Vec<String> = kws
+                .into_iter()
+                .map(|k| k.trim().to_ascii_lowercase())
+                .filter(|k| !k.is_empty())
+                .collect();
+            if !cleaned.is_empty() {
+                profile.match_keywords = cleaned;
+            }
+        }
+        if let Some(auto) = self.auto_submit {
+            profile.auto_submit = auto;
+        }
+        profile.is_valid().then_some(profile)
+    }
+}
+
+fn escape_toml_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn unescape_toml_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('\\') => out.push('\\'),
+                Some('"') => out.push('"'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn format_toml_str_array(items: &[String]) -> String {
+    let inner: Vec<String> = items
+        .iter()
+        .map(|s| format!("\"{}\"", escape_toml_str(s)))
+        .collect();
+    format!("[{}]", inner.join(", "))
+}
+
+fn parse_toml_str_array(raw: &str) -> Option<Vec<String>> {
+    let trimmed = raw.trim();
+    let inner = trimmed.strip_prefix('[')?.strip_suffix(']')?;
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quote: Option<char> = None;
+    let mut escaped = false;
+    let mut token_started = false;
+
+    for ch in inner.chars() {
+        if let Some(q) = in_quote {
+            if escaped {
+                cur.push('\\');
+                cur.push(ch);
+                escaped = false;
+            } else if q == '"' && ch == '\\' {
+                escaped = true;
+            } else if ch == q {
+                in_quote = None;
+                let val = if q == '"' {
+                    unescape_toml_str(&cur)
+                } else {
+                    cur.clone()
+                };
+                out.push(val);
+                cur.clear();
+                token_started = false;
+            } else {
+                cur.push(ch);
+            }
+        } else {
+            match ch {
+                '"' | '\'' => {
+                    in_quote = Some(ch);
+                    cur.clear();
+                    token_started = true;
+                }
+                ',' => {
+                    if token_started {
+                        let t = cur.trim();
+                        if !t.is_empty() {
+                            out.push(t.to_owned());
+                        }
+                        cur.clear();
+                        token_started = false;
+                    }
+                }
+                c if c.is_whitespace() => {}
+                other => {
+                    cur.push(other);
+                    token_started = true;
+                }
+            }
+        }
+    }
+    if in_quote.is_some() {
+        return None;
+    }
+    if token_started {
+        let t = cur.trim();
+        if !t.is_empty() {
+            out.push(t.to_owned());
+        }
+    }
+    Some(out)
 }
 
 fn strip_inline_comment(line: &str) -> &str {
@@ -160,6 +402,7 @@ mod tests {
         for kind in all {
             let cfg = AppConfig {
                 default_shell: Some(kind),
+                ..Default::default()
             };
             let text = cfg.serialize();
             assert_eq!(AppConfig::parse(&text), cfg);
@@ -167,6 +410,7 @@ mod tests {
 
         let auto_cfg = AppConfig {
             default_shell: None,
+            ..Default::default()
         };
         assert_eq!(AppConfig::parse(&auto_cfg.serialize()), auto_cfg);
     }
@@ -183,6 +427,7 @@ mod tests {
             AppConfig::parse(raw),
             AppConfig {
                 default_shell: Some(ShellKind::Bash),
+                ..Default::default()
             }
         );
 
@@ -191,6 +436,7 @@ mod tests {
             AppConfig::parse(invalid),
             AppConfig {
                 default_shell: None,
+                ..Default::default()
             }
         );
 
@@ -199,6 +445,7 @@ mod tests {
             AppConfig::parse(auto),
             AppConfig {
                 default_shell: None,
+                ..Default::default()
             }
         );
     }
@@ -210,12 +457,14 @@ mod tests {
 
         let saved = AppConfig {
             default_shell: Some(ShellKind::PowerShell),
+            ..Default::default()
         };
         saved.save_to_path(&path).expect("save should succeed");
         assert_eq!(AppConfig::load_from_path(&path), saved);
 
         let updated = AppConfig {
             default_shell: Some(ShellKind::Bash),
+            ..Default::default()
         };
         updated
             .save_to_path(&path)
@@ -225,5 +474,31 @@ mod tests {
         if let Some(dir) = path.parent() {
             let _ = fs::remove_dir_all(dir);
         }
+    }
+
+    #[test]
+    fn serialize_and_parse_custom_agents_round_trip() {
+        let mut custom = AgentProfile::new("claude", "Claude Code", "claude");
+        custom.args = vec!["--model".to_owned(), "sonnet".to_owned()];
+        custom.match_keywords = vec!["claude".to_owned(), "claude-code".to_owned()];
+        custom.auto_submit = false;
+
+        let cfg = AppConfig {
+            default_shell: Some(ShellKind::PowerShell),
+            agents: vec![custom.clone(), AgentProfile::new("agy", "Agy", "agy")],
+        };
+
+        let serialized = cfg.serialize();
+        let parsed = AppConfig::parse(&serialized);
+        assert_eq!(parsed, cfg);
+        assert_eq!(parsed.effective_agents().len(), 2);
+        assert_eq!(parsed.effective_agents()[0], custom);
+    }
+
+    #[test]
+    fn default_config_uses_builtin_agents_when_none_configured() {
+        let cfg = AppConfig::default();
+        let ids: Vec<String> = cfg.effective_agents().into_iter().map(|a| a.id).collect();
+        assert_eq!(ids, vec!["claude", "agy", "codex"]);
     }
 }

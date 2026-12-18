@@ -5,6 +5,18 @@ All notable changes to **daX** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-18
+
+### Added
+- **Lossless Markdown text selection & background parsing:**
+  - Extended the `pulldown-cmark` AST in `src/markdown/mod.rs` with `into_offset_iter()` byte ranges for blocks, lists, tables, code blocks, and inline formatting, plus a pure-Rust selection extractor (`src/markdown/selection.rs`) that recovers clean original Markdown syntax (including inline delimiters, fenced code excerpts, multi-block selections, and line-number-free Raw view copies).
+  - Replaced isolated per-label selection in `src/ui/markdown_view.rs` with continuous multi-block `egui::Galley` selection (drag, double-click word, triple-click block, `Shift+click`, `Ctrl+A`/`Cmd+A`, `Ctrl+C`/`Cmd+C`, and a toolbar **Copy MD** action).
+  - Moved Markdown file I/O, `mtime` watching, and parsing off the UI thread onto a dedicated background worker (`MarkdownLoader` / `dax-md-loader`).
+- **Send selected Markdown directly to CLI agents via PTY (no HTTP APIs):**
+  - Added pure-Rust CLI agent domain, routing, and non-blocking delivery state machine in `src/agents.rs` with built-in presets (`Claude`, `Agy`, `Codex`) and optional `[[agents]]` customization in `settings.toml`.
+  - Added right-click context menu, toolbar **Send to ▾** picker, and `Ctrl+Shift+E` / `Cmd+Shift+E` keyboard quick-picker (`↑`/`↓`, `1`–`9`, `Enter`, `Escape`) in the Markdown viewer.
+  - Added non-blocking background descendant process inspection (`ProcessInspector` / `dax-proc-inspector` via Win32 Toolhelp32, Linux `/proc`, and macOS `ps`) and OSC `9001` prompt-generation safety checks so `daX` reuses active agent sessions (with a live active indicator) or opens a new tab in the file's folder, pauses automatically on interactive **Trust Folder** prompts (with **Send now** / **Cancel** controls), never injects Markdown into an idle shell, and submits cleanly outside TUI paste-burst windows.
+
 ## [0.8.2] - 2026-12-16
 
 ### Fixed

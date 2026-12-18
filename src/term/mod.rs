@@ -927,6 +927,28 @@ impl TerminalState {
         self.core.title.as_deref()
     }
 
+    /// Monotonic counter incremented each time the shell emits an OSC 9001 prompt hook.
+    pub fn prompt_generation(&self) -> u64 {
+        self.core.prompt_generation
+    }
+
+    /// Plain-text snapshot of the currently active terminal screen rows (trimmed per row).
+    /// Used by the CLI agent delivery coordinator to detect interactive trust/onboarding prompts.
+    pub fn active_screen_text(&self) -> String {
+        let mut out = String::new();
+        for row in &self.core.screen {
+            let line: String = row.cells.iter().map(|c| c.ch).collect();
+            let trimmed = line.trim_end();
+            if !trimmed.is_empty() {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(trimmed);
+            }
+        }
+        out
+    }
+
     /// Most recent daX prompt metadata emitted via OSC 9001.
     pub fn current_prompt(&self) -> Option<&PromptInfo> {
         self.core.current_prompt.as_ref()

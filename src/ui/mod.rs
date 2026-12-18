@@ -19,11 +19,16 @@ use eframe::egui::{
     Margin, Order, Stroke, StrokeKind, ViewportCommand,
 };
 
+use crate::agents::{
+    detect_active_agent_id, format_agent_prompt_bytes, route_send_to_agent, AgentTargetSummary,
+    DeliveryPhase, DeliveryStep, PendingDelivery, RouteDecision, SendToAgentEvent,
+    TabSessionSnapshot,
+};
 use crate::config::{config_file_path, AppConfig};
 use crate::ipc::IpcListener;
 use crate::macos_open;
-use crate::markdown::{is_markdown_path, resolve_safe_local_path};
-use crate::pty::PtySession;
+use crate::markdown::{is_markdown_path, resolve_safe_local_path, MarkdownLoader};
+use crate::pty::{ProcessInspector, PtySession, TabProcessInfo};
 use crate::shell::{detect_git_branch, discover_profiles, resolve_default_profile};
 use crate::term::TerminalState;
 use crate::types::{theme, ShellKind, ShellProfile};
@@ -62,9 +67,31 @@ struct TerminalTab {
     spawn_error: Option<String>,
     last_input_time: f64,
     default_user: String,
+    launched_agent_id: Option<String>,
+    launched_prompt_gen: Option<u64>,
+    process_info: TabProcessInfo,
+    last_output_at: Option<f64>,
+    output_bytes_total: u64,
 }
 
 impl TerminalTab {
+    fn session_snapshot(&self, tab_id: u64, include_screen_text: bool) -> TabSessionSnapshot {
+        TabSessionSnapshot {
+            tab_id,
+            alive: self.pty.as_ref().is_some_and(PtySession::is_alive),
+            title: self.term.title().map(ToOwned::to_owned),
+            launched_agent_id: self.launched_agent_id.clone(),
+            launched_prompt_gen: self.launched_prompt_gen,
+            current_prompt_gen: self.term.prompt_generation(),
+            has_active_child: self.process_info.has_active_child,
+            child_commands: self.process_info.child_commands.clone(),
+            bracketed_paste: self.term.bracketed_paste_enabled(),
+            alt_screen: self.term.is_alt_screen(),
+            last_output_at: self.last_output_at,
+            output_bytes_total: self.output_bytes_total,
+            active_screen_text: include_screen_text.then(|| self.term.active_screen_text()),
+        }
+    }
     fn display_title(&self) -> String {
         if let Some(title) = self.term.title().map(str::trim).filter(|s| !s.is_empty()) {
             return title.to_owned();
@@ -149,6 +176,12 @@ pub struct DaxApp {
     ipc: Option<IpcListener>,
     git_lookup_tx: Option<SyncSender<(u64, u64, PathBuf)>>,
     git_lookup_rx: Option<Receiver<(u64, u64, Option<String>)>>,
+    md_loader: Option<MarkdownLoader>,
+    proc_inspector: Option<ProcessInspector>,
+    last_proc_poll: f64,
+    pending_deliveries: Vec<PendingDelivery>,
+    agent_notice: Option<(String, f64)>,
+    last_agent_event: Option<SendToAgentEvent>,
     pending_reapers: Vec<JoinHandle<()>>,
     #[cfg(not(target_os = "macos"))]
     file_picker_rx: Option<Receiver<Vec<PathBuf>>>,
@@ -200,6 +233,16 @@ impl DaxApp {
             }
         };
 
+        let md_ctx = cc.egui_ctx.clone();
+        let md_loader = MarkdownLoader::start(move || {
+            md_ctx.request_repaint();
+        });
+
+        let proc_ctx = cc.egui_ctx.clone();
+        let proc_inspector = ProcessInspector::start(move || {
+            proc_ctx.request_repaint();
+        });
+
         let mut app = Self {
             config,
             config_path,
@@ -218,6 +261,12 @@ impl DaxApp {
             ipc,
             git_lookup_tx,
             git_lookup_rx,
+            md_loader,
+            proc_inspector,
+            last_proc_poll: -10.0,
+            pending_deliveries: Vec::new(),
+            agent_notice: None,
+            last_agent_event: None,
             pending_reapers: Vec::new(),
             #[cfg(not(target_os = "macos"))]
             file_picker_rx: None,
@@ -282,7 +331,7 @@ impl DaxApp {
         ctx: &egui::Context,
         profile: ShellProfile,
         cwd: Option<&Path>,
-    ) {
+    ) -> u64 {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
 
@@ -310,10 +359,16 @@ impl DaxApp {
                 spawn_error,
                 last_input_time: now,
                 default_user: self.default_user.clone(),
+                launched_agent_id: None,
+                launched_prompt_gen: None,
+                process_info: TabProcessInfo::default(),
+                last_output_at: None,
+                output_bytes_total: 0,
             })),
         });
         self.active_tab = self.tabs.len() - 1;
         self.viewport_interaction = ViewportInteractionState::default();
+        id
     }
 
     fn open_markdown_tab(&mut self, ctx: &egui::Context, path: &Path) {
@@ -331,7 +386,11 @@ impl DaxApp {
                 ..
             }) = self.tabs.get_mut(existing_idx)
             {
-                md.reload_from_disk(now, false);
+                if self.md_loader.is_some() {
+                    md.request_reload(now, false);
+                } else {
+                    md.reload_from_disk(now, false);
+                }
             }
             self.viewport_interaction = ViewportInteractionState::default();
             return;
@@ -339,7 +398,11 @@ impl DaxApp {
 
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        let md_state = MarkdownTabState::open(path, now);
+        let md_state = if self.md_loader.is_some() {
+            MarkdownTabState::open_deferred(path, now)
+        } else {
+            MarkdownTabState::open(path, now)
+        };
         self.tabs.push(Tab {
             id,
             content: TabContent::Markdown(Box::new(md_state)),
@@ -587,18 +650,31 @@ impl DaxApp {
         let mut exited_indices = Vec::new();
         let mut needs_more_frames = false;
         let mut git_requests: Vec<(u64, u64, PathBuf)> = Vec::new();
+        let now = ctx.input(|i| i.time);
         for (idx, tab) in self.tabs.iter_mut().enumerate() {
             let tab_id = tab.id;
             if let TabContent::Terminal(term_tab) = &mut tab.content {
                 if let Some(pty) = &mut term_tab.pty {
                     let (bytes, has_more) = pty.try_read_up_to(MAX_PTY_BYTES_PER_FRAME);
                     if !bytes.is_empty() {
+                        term_tab.last_output_at = Some(now);
+                        term_tab.output_bytes_total = term_tab
+                            .output_bytes_total
+                            .saturating_add(bytes.len() as u64);
                         term_tab.term.feed_bytes(&bytes);
                         for resp in term_tab.term.take_pending_responses() {
                             let _ = pty.write_bytes(&resp);
                         }
                         if let Some((gen, cwd)) = term_tab.term.take_pending_git_lookup() {
                             git_requests.push((tab_id, gen, cwd));
+                        }
+                        if term_tab
+                            .launched_prompt_gen
+                            .is_some_and(|g| term_tab.term.prompt_generation() > g)
+                        {
+                            // Shell returned to prompt after the launched agent exited.
+                            term_tab.launched_agent_id = None;
+                            term_tab.launched_prompt_gen = None;
                         }
                     }
                     if has_more {
@@ -641,11 +717,33 @@ impl DaxApp {
 
     fn poll_markdown_watchers(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
+        if let Some(loader) = &self.md_loader {
+            for result in loader.drain_results() {
+                if let Some(Tab {
+                    content: TabContent::Markdown(md),
+                    ..
+                }) = self.tabs.iter_mut().find(|t| t.id == result.tab_id)
+                {
+                    md.apply_load_result(result, now);
+                }
+            }
+        }
+
         let mut has_markdown = false;
         for tab in &mut self.tabs {
+            let tab_id = tab.id;
             if let TabContent::Markdown(md) = &mut tab.content {
                 has_markdown = true;
-                md.poll_file_changes(now);
+                if let Some(loader) = &self.md_loader {
+                    if let Some(req) = md.take_background_load_request(tab_id, now) {
+                        if !loader.enqueue(req) {
+                            // Queue saturated: retry on next frame rather than blocking UI.
+                            md.request_reload(now, false);
+                        }
+                    }
+                } else {
+                    md.poll_file_changes(now);
+                }
             }
         }
         if has_markdown {
@@ -841,9 +939,255 @@ impl DaxApp {
         }
     }
 
+    fn terminal_session_snapshots(&self) -> Vec<TabSessionSnapshot> {
+        self.tabs
+            .iter()
+            .filter_map(|tab| match &tab.content {
+                TabContent::Terminal(t) => Some(t.session_snapshot(tab.id, false)),
+                TabContent::Markdown(_) => None,
+            })
+            .collect()
+    }
+
+    fn agent_target_summaries(&self) -> Vec<AgentTargetSummary> {
+        let agents = self.config.effective_agents();
+        let snapshots = self.terminal_session_snapshots();
+        agents
+            .iter()
+            .map(|profile| {
+                let active = snapshots.iter().any(|snap| {
+                    detect_active_agent_id(snap, &agents).as_deref() == Some(profile.id.as_str())
+                });
+                AgentTargetSummary::from_profile(profile, active)
+            })
+            .collect()
+    }
+
+    fn poll_process_inspector(&mut self, ctx: &egui::Context) {
+        let Some(inspector) = &self.proc_inspector else {
+            return;
+        };
+
+        for (tab_id, info) in inspector.drain_results() {
+            if let Some(Tab {
+                content: TabContent::Terminal(term_tab),
+                ..
+            }) = self.tabs.iter_mut().find(|t| t.id == tab_id)
+            {
+                let has_pending = self.pending_deliveries.iter().any(|d| d.tab_id == tab_id);
+                if !info.has_active_child
+                    && !has_pending
+                    && !term_tab.term.is_alt_screen()
+                    && !term_tab.term.bracketed_paste_enabled()
+                {
+                    term_tab.launched_agent_id = None;
+                    term_tab.launched_prompt_gen = None;
+                }
+                term_tab.process_info = info;
+            }
+        }
+
+        let now = ctx.input(|i| i.time);
+        let interval = if !self.pending_deliveries.is_empty() {
+            0.25
+        } else {
+            1.0
+        };
+        if now - self.last_proc_poll >= interval {
+            let targets: Vec<(u64, u32)> = self
+                .tabs
+                .iter()
+                .filter_map(|tab| match &tab.content {
+                    TabContent::Terminal(t) => {
+                        let pid = t.pty.as_ref().and_then(PtySession::shell_pid)?;
+                        Some((tab.id, pid))
+                    }
+                    TabContent::Markdown(_) => None,
+                })
+                .collect();
+            if !targets.is_empty() {
+                self.last_proc_poll = now;
+                let _ = inspector.request_scan(targets);
+            }
+        }
+    }
+
+    /// Route an internal `(agent_id, selected_text)` event from the Markdown viewer to an active
+    /// CLI agent PTY session, or open a new terminal tab and launch the agent non-blockingly.
+    fn handle_send_to_agent_event(&mut self, ctx: &egui::Context, event: SendToAgentEvent) {
+        let now = ctx.input(|i| i.time);
+        let agents = self.config.effective_agents();
+        let Some(profile) = agents.iter().find(|a| a.id == event.agent_id).cloned() else {
+            self.agent_notice = Some((format!("Unknown CLI agent '{}'", event.agent_id), now));
+            return;
+        };
+
+        let snapshots = self.terminal_session_snapshots();
+        let decision = route_send_to_agent(&profile.id, &agents, &snapshots);
+        self.last_agent_event = Some(event.clone());
+
+        match decision {
+            RouteDecision::InjectIntoExisting { tab_id } => {
+                if let Some(tab_idx) = self.tabs.iter().position(|t| t.id == tab_id) {
+                    self.active_tab = tab_idx;
+                    self.viewport_interaction = ViewportInteractionState::default();
+
+                    if let Some(Tab {
+                        content: TabContent::Terminal(term_tab),
+                        ..
+                    }) = self.tabs.get_mut(tab_idx)
+                    {
+                        let bracketed = term_tab.term.bracketed_paste_enabled();
+                        let bytes = format_agent_prompt_bytes(&event.text, bracketed);
+                        term_tab.write_to_pty(&bytes, now);
+                        if profile.auto_submit {
+                            self.pending_deliveries
+                                .push(PendingDelivery::for_submit_after_inject(
+                                    tab_id, &profile, event.text, now,
+                                ));
+                            ctx.request_repaint_after(Duration::from_millis(60));
+                        }
+                        self.agent_notice = Some((
+                            format!("Sent selection to active {} session", profile.label),
+                            now,
+                        ));
+                    }
+                }
+            }
+            RouteDecision::SpawnNewSession => {
+                let cwd = event
+                    .source_file
+                    .as_deref()
+                    .and_then(Path::parent)
+                    .filter(|p| p.is_dir())
+                    .map(Path::to_path_buf);
+                let shell_profile = self.default_profile.clone();
+                let new_tab_id = self.open_terminal_tab(ctx, shell_profile, cwd.as_deref());
+                let (initial_prompt_gen, initial_output_bytes) = self
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == new_tab_id)
+                    .and_then(|t| match &t.content {
+                        TabContent::Terminal(tt) => {
+                            Some((tt.term.prompt_generation(), tt.output_bytes_total))
+                        }
+                        TabContent::Markdown(_) => None,
+                    })
+                    .unwrap_or((0, 0));
+
+                self.pending_deliveries.push(PendingDelivery::for_new_tab(
+                    new_tab_id,
+                    &profile,
+                    event.text,
+                    now,
+                    initial_prompt_gen,
+                    initial_output_bytes,
+                ));
+                self.agent_notice = Some((
+                    format!("Starting {} and delivering selection…", profile.label),
+                    now,
+                ));
+                ctx.request_repaint_after(Duration::from_millis(60));
+            }
+        }
+    }
+
+    /// Advance all non-blocking prompt deliveries (shell ready -> agent launch -> payload -> Enter).
+    fn advance_pending_deliveries(&mut self, ctx: &egui::Context) {
+        if self.pending_deliveries.is_empty() {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let agents = self.config.effective_agents();
+        let mut remaining = Vec::with_capacity(self.pending_deliveries.len());
+        let mut trigger_proc_scan = false;
+
+        for mut delivery in std::mem::take(&mut self.pending_deliveries) {
+            let Some(profile) = agents.iter().find(|a| a.id == delivery.agent_id).cloned() else {
+                continue;
+            };
+            let Some((snapshot, shell_kind)) = self
+                .tabs
+                .iter()
+                .find(|t| t.id == delivery.tab_id)
+                .and_then(|t| match &t.content {
+                    TabContent::Terminal(tt) => {
+                        Some((tt.session_snapshot(t.id, true), tt.profile.kind))
+                    }
+                    TabContent::Markdown(_) => None,
+                })
+            else {
+                continue;
+            };
+
+            match delivery.advance(now, &snapshot, &profile, shell_kind) {
+                DeliveryStep::Wait => {
+                    remaining.push(delivery);
+                }
+                DeliveryStep::SendLaunchCommand(cmd) => {
+                    if let Some(Tab {
+                        content: TabContent::Terminal(term_tab),
+                        ..
+                    }) = self.tabs.iter_mut().find(|t| t.id == delivery.tab_id)
+                    {
+                        term_tab.launched_agent_id = Some(delivery.agent_id.clone());
+                        term_tab.launched_prompt_gen = Some(term_tab.term.prompt_generation());
+                        term_tab.write_to_pty(cmd.as_bytes(), now);
+                    }
+                    trigger_proc_scan = true;
+                    remaining.push(delivery);
+                }
+                DeliveryStep::SendPayload { text, auto_submit } => {
+                    if let Some(Tab {
+                        content: TabContent::Terminal(term_tab),
+                        ..
+                    }) = self.tabs.iter_mut().find(|t| t.id == delivery.tab_id)
+                    {
+                        let bracketed = term_tab.term.bracketed_paste_enabled();
+                        let bytes = format_agent_prompt_bytes(&text, bracketed);
+                        term_tab.write_to_pty(&bytes, now);
+                    }
+                    if auto_submit {
+                        remaining.push(delivery);
+                    } else {
+                        self.agent_notice = Some((
+                            format!("Inserted selection into {}", delivery.agent_label),
+                            now,
+                        ));
+                    }
+                }
+                DeliveryStep::SendSubmitEnter => {
+                    if let Some(Tab {
+                        content: TabContent::Terminal(term_tab),
+                        ..
+                    }) = self.tabs.iter_mut().find(|t| t.id == delivery.tab_id)
+                    {
+                        term_tab.write_to_pty(b"\r", now);
+                    }
+                    self.agent_notice =
+                        Some((format!("Sent selection to {}", delivery.agent_label), now));
+                }
+                DeliveryStep::Completed => {}
+                DeliveryStep::Failed(err) => {
+                    self.agent_notice = Some((err, now));
+                }
+            }
+        }
+
+        self.pending_deliveries = remaining;
+        if trigger_proc_scan {
+            self.last_proc_poll = -10.0;
+        }
+        if !self.pending_deliveries.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(60));
+        }
+    }
+
     fn process_markdown_keyboard_events(&mut self, ctx: &egui::Context) {
         let typing_in_widget = ctx.wants_keyboard_input();
         let (events, now) = ctx.input(|i| (i.events.clone(), i.time));
+        let agent_targets = self.agent_target_summaries();
+        let mut emitted_agent_event: Option<SendToAgentEvent> = None;
 
         for event in events {
             let Event::Key {
@@ -888,17 +1232,88 @@ impl DaxApp {
                 continue;
             };
 
+            // When the "Send to CLI Agent" quick-picker is open, intercept navigation & selection keys.
+            if md.is_agent_menu_open() {
+                match key {
+                    Key::Escape => md.close_agent_menu(),
+                    Key::ArrowDown | Key::J => {
+                        md.move_agent_menu_highlight(1, agent_targets.len());
+                    }
+                    Key::ArrowUp | Key::K => {
+                        md.move_agent_menu_highlight(-1, agent_targets.len());
+                    }
+                    Key::Enter => {
+                        if let Some(ev) = md.confirm_agent_menu_index(None, &agent_targets) {
+                            emitted_agent_event = Some(ev);
+                        }
+                    }
+                    Key::Num1 => {
+                        emitted_agent_event = md.confirm_agent_menu_index(Some(0), &agent_targets);
+                    }
+                    Key::Num2 => {
+                        emitted_agent_event = md.confirm_agent_menu_index(Some(1), &agent_targets);
+                    }
+                    Key::Num3 => {
+                        emitted_agent_event = md.confirm_agent_menu_index(Some(2), &agent_targets);
+                    }
+                    Key::Num4 => {
+                        emitted_agent_event = md.confirm_agent_menu_index(Some(3), &agent_targets);
+                    }
+                    Key::Num5 => {
+                        emitted_agent_event = md.confirm_agent_menu_index(Some(4), &agent_targets);
+                    }
+                    Key::Num6 => {
+                        emitted_agent_event = md.confirm_agent_menu_index(Some(5), &agent_targets);
+                    }
+                    Key::Num7 => {
+                        emitted_agent_event = md.confirm_agent_menu_index(Some(6), &agent_targets);
+                    }
+                    Key::Num8 => {
+                        emitted_agent_event = md.confirm_agent_menu_index(Some(7), &agent_targets);
+                    }
+                    Key::Num9 => {
+                        emitted_agent_event = md.confirm_agent_menu_index(Some(8), &agent_targets);
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+
+            // Ctrl+Shift+E / Cmd+Shift+E opens the "Send to CLI Agent" quick-picker for active selection.
+            if !typing_in_widget && primary_mod && modifiers.shift && key == Key::E {
+                if md.has_selection() {
+                    md.open_agent_menu(None);
+                } else {
+                    md.set_status_notice("Select text first to send to a CLI agent", now);
+                }
+                continue;
+            }
+
             if primary_mod && key == Key::F {
                 md.open_search();
                 continue;
             }
-            if (primary_mod && key == Key::R) || key == Key::F5 {
-                md.reload_from_disk(now, true);
+            if !typing_in_widget && primary_mod && !modifiers.shift && key == Key::A {
+                md.select_all();
                 continue;
             }
-            if key == Key::Escape && md.search_open {
-                md.close_search();
+            if (primary_mod && key == Key::R) || key == Key::F5 {
+                if self.md_loader.is_some() {
+                    md.request_reload(now, true);
+                } else {
+                    md.reload_from_disk(now, true);
+                }
                 continue;
+            }
+            if key == Key::Escape {
+                if md.search_open {
+                    md.close_search();
+                    continue;
+                }
+                if md.has_selection() {
+                    md.clear_selection();
+                    continue;
+                }
             }
 
             // Reader navigation keys when not typing inside the search field
@@ -913,6 +1328,10 @@ impl DaxApp {
                     _ => {}
                 }
             }
+        }
+
+        if let Some(ev) = emitted_agent_event {
+            self.handle_send_to_agent_event(ctx, ev);
         }
     }
 }
@@ -967,13 +1386,15 @@ impl eframe::App for DaxApp {
 
 impl DaxApp {
     fn update_ui(&mut self, ctx: &egui::Context) {
-        // 1. Drain IPC requests, file picker results, dropped files, PTY output, and MD watchers
+        // 1. Drain IPC requests, file picker results, dropped files, PTY output, process scans, and MD watchers
         self.poll_ipc_and_picker(ctx);
         self.handle_dropped_files(ctx);
         self.poll_ptys(ctx);
         if self.tabs.is_empty() {
             return;
         }
+        self.poll_process_inspector(ctx);
+        self.advance_pending_deliveries(ctx);
         self.poll_markdown_watchers(ctx);
 
         let (is_maximized, is_fullscreen) = ctx.input(|i| {
@@ -1064,6 +1485,7 @@ impl DaxApp {
         let mut paste_requested = false;
         let mut resized_terminal_dims: Option<(usize, usize)> = None;
         let mut md_actions = markdown_view::MarkdownViewActions::default();
+        let agent_targets = self.agent_target_summaries();
 
         egui::CentralPanel::default()
             .frame(
@@ -1101,6 +1523,7 @@ impl DaxApp {
                                 ui,
                                 tab.id,
                                 md_state,
+                                &agent_targets,
                                 self.font_size,
                                 corner_radius,
                             );
@@ -1140,6 +1563,9 @@ impl DaxApp {
             let profile = self.default_profile.clone();
             self.open_terminal_tab(ctx, profile, Some(&dir));
         }
+        if let Some(event) = md_actions.send_to_agent {
+            self.handle_send_to_agent_event(ctx, event);
+        }
 
         // 6. Drag-and-drop overlay when hovering files over window
         self.show_drop_hover_overlay(ctx, corner_radius);
@@ -1164,6 +1590,133 @@ impl DaxApp {
             }
             if settings_actions.close {
                 self.settings_open = false;
+            }
+        }
+
+        // 7b. Interactive delivery status bar (for Trust Folder pause / queued prompt) or transient toast
+        let active_tab_id = self.tabs.get(self.active_tab).map(|t| t.id);
+        let active_pending = active_tab_id.and_then(|tid| {
+            self.pending_deliveries
+                .iter()
+                .position(|d| {
+                    d.tab_id == tid && !matches!(d.phase, DeliveryPhase::WaitingForSubmit { .. })
+                })
+                .map(|idx| {
+                    let d = &self.pending_deliveries[idx];
+                    (
+                        idx,
+                        d.tab_id,
+                        d.agent_label.clone(),
+                        d.is_waiting_for_confirmation(),
+                    )
+                })
+        });
+
+        if let Some((delivery_idx, tab_id, label, waiting_confirm)) = active_pending {
+            let mut force_send = false;
+            let mut cancel_delivery = false;
+            let status_text = if waiting_confirm {
+                format!("Confirm Trust Folder in {label} — prompt queued")
+            } else {
+                format!("Starting {label} — prompt queued…")
+            };
+            let border_col = if waiting_confirm {
+                color32(theme::ANSI_16[3])
+            } else {
+                color32(theme::DAX_ACCENT_BLUE)
+            };
+
+            egui::Area::new(Id::new("dax_agent_pending_bar"))
+                .order(Order::Foreground)
+                .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-18.0, -16.0))
+                .show(ctx, |ui| {
+                    egui::Frame::NONE
+                        .fill(color32(theme::BG_TITLEBAR))
+                        .stroke(Stroke::new(1.0_f32, border_col))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                ui.label(
+                                    egui::RichText::new(status_text)
+                                        .font(egui::FontId::new(12.0, FontFamily::Proportional))
+                                        .color(color32(theme::FG_DEFAULT)),
+                                );
+                                let send_btn = egui::Button::new(
+                                    egui::RichText::new("Send now")
+                                        .font(egui::FontId::new(11.5, FontFamily::Proportional))
+                                        .color(color32(theme::TEXT_ON_ACCENT)),
+                                )
+                                .fill(color32(theme::DAX_ACCENT_BLUE))
+                                .corner_radius(CornerRadius::same(5));
+                                if ui.add(send_btn).clicked() {
+                                    force_send = true;
+                                }
+                                let cancel_btn = egui::Button::new(
+                                    egui::RichText::new("Cancel")
+                                        .font(egui::FontId::new(11.5, FontFamily::Proportional))
+                                        .color(color32(theme::FG_MUTED)),
+                                )
+                                .fill(color32(theme::BG_TAB_ACTIVE))
+                                .corner_radius(CornerRadius::same(5));
+                                if ui.add(cancel_btn).clicked() {
+                                    cancel_delivery = true;
+                                }
+                            });
+                        });
+                });
+
+            let now = ctx.input(|i| i.time);
+            if cancel_delivery {
+                if delivery_idx < self.pending_deliveries.len() {
+                    self.pending_deliveries.remove(delivery_idx);
+                }
+                self.agent_notice = Some((format!("Canceled queued prompt for {label}"), now));
+            } else if force_send && delivery_idx < self.pending_deliveries.len() {
+                let step = self.pending_deliveries[delivery_idx].force_send_now(now);
+                if let DeliveryStep::SendPayload { text, auto_submit } = step {
+                    if let Some(Tab {
+                        content: TabContent::Terminal(term_tab),
+                        ..
+                    }) = self.tabs.iter_mut().find(|t| t.id == tab_id)
+                    {
+                        let bracketed = term_tab.term.bracketed_paste_enabled();
+                        let bytes = format_agent_prompt_bytes(&text, bracketed);
+                        term_tab.write_to_pty(&bytes, now);
+                    }
+                    if !auto_submit {
+                        self.pending_deliveries.remove(delivery_idx);
+                        self.agent_notice = Some((format!("Inserted selection into {label}"), now));
+                    } else {
+                        ctx.request_repaint_after(Duration::from_millis(60));
+                    }
+                }
+            }
+        } else if let Some((msg, ts)) = self.agent_notice.clone() {
+            let now = ctx.input(|i| i.time);
+            let remaining = 4.0 - (now - ts);
+            if remaining <= 0.0 {
+                self.agent_notice = None;
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64(remaining));
+                egui::Area::new(Id::new("dax_agent_toast"))
+                    .order(Order::Foreground)
+                    .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-18.0, -16.0))
+                    .show(ctx, |ui| {
+                        egui::Frame::NONE
+                            .fill(color32(theme::BG_TAB_ACTIVE))
+                            .stroke(Stroke::new(1.0_f32, color32(theme::DAX_ACCENT_BLUE)))
+                            .corner_radius(CornerRadius::same(7))
+                            .inner_margin(Margin::symmetric(12, 7))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(msg)
+                                        .font(egui::FontId::new(12.0, FontFamily::Proportional))
+                                        .color(color32(theme::FG_DEFAULT)),
+                                );
+                            });
+                    });
             }
         }
 
@@ -1463,6 +2016,11 @@ mod tests {
                     spawn_error: None,
                     last_input_time: 0.0,
                     default_user: "test".to_owned(),
+                    launched_agent_id: None,
+                    launched_prompt_gen: None,
+                    process_info: TabProcessInfo::default(),
+                    last_output_at: None,
+                    output_bytes_total: 0,
                 })),
             }],
             active_tab: 0,
@@ -1477,6 +2035,12 @@ mod tests {
             ipc: None,
             git_lookup_tx: None,
             git_lookup_rx: None,
+            md_loader: None,
+            proc_inspector: None,
+            last_proc_poll: 0.0,
+            pending_deliveries: Vec::new(),
+            agent_notice: None,
+            last_agent_event: None,
             pending_reapers: Vec::new(),
             #[cfg(not(target_os = "macos"))]
             file_picker_rx: None,
@@ -1637,6 +2201,12 @@ mod tests {
             ipc: None,
             git_lookup_tx: None,
             git_lookup_rx: None,
+            md_loader: None,
+            proc_inspector: None,
+            last_proc_poll: 0.0,
+            pending_deliveries: Vec::new(),
+            agent_notice: None,
+            last_agent_event: None,
             pending_reapers: Vec::new(),
             #[cfg(not(target_os = "macos"))]
             file_picker_rx: None,
@@ -1665,5 +2235,118 @@ mod tests {
             app.tabs[2].is_markdown(),
             "Blocked UNC paths must not spawn a terminal tab"
         );
+    }
+
+    #[test]
+    fn markdown_shortcut_emits_send_to_agent_event_to_dax_app() {
+        let tmp = std::env::temp_dir().join(format!(
+            "dax_phase2_shortcut_test_{}.md",
+            std::process::id()
+        ));
+        std::fs::write(&tmp, "# Plan\n\nSend **this** fragment to `codex`.\n").unwrap();
+
+        let ctx = egui::Context::default();
+        configure_fonts(&ctx);
+        let profile = ShellProfile {
+            kind: ShellKind::PowerShell,
+            name: "Test shell".to_owned(),
+            executable: String::new(),
+            args: Vec::new(),
+            available: false,
+        };
+        let md_state = MarkdownTabState::open(&tmp, 0.0);
+        let mut app = DaxApp {
+            config: AppConfig::default(),
+            config_path: PathBuf::new(),
+            profiles: Vec::new(),
+            default_profile: profile,
+            tabs: vec![Tab {
+                id: 1,
+                content: TabContent::Markdown(Box::new(md_state)),
+            }],
+            active_tab: 0,
+            next_tab_id: 2,
+            font_size: DEFAULT_FONT_SIZE,
+            profile_menu_open: false,
+            settings_open: false,
+            settings_status: None,
+            terminal_keyboard_events: Vec::new(),
+            viewport_interaction: ViewportInteractionState::default(),
+            default_user: "test".to_owned(),
+            ipc: None,
+            git_lookup_tx: None,
+            git_lookup_rx: None,
+            md_loader: None,
+            proc_inspector: None,
+            last_proc_poll: 0.0,
+            pending_deliveries: Vec::new(),
+            agent_notice: None,
+            last_agent_event: None,
+            pending_reapers: Vec::new(),
+            #[cfg(not(target_os = "macos"))]
+            file_picker_rx: None,
+        };
+
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(960.0, 720.0));
+
+        // Frame 1: render Markdown so selectable regions are populated
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| app.update_ui(ctx),
+        );
+
+        // Select entire document
+        if let TabContent::Markdown(md) = &mut app.tabs[0].content {
+            md.select_all();
+        }
+
+        // Frame 2: Ctrl+Shift+E (or Cmd+Shift+E on macOS) opens quick picker, Num3 picks Codex
+        let mut mods = egui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        if cfg!(target_os = "macos") {
+            mods.mac_cmd = true;
+            mods.command = true;
+        } else {
+            mods.ctrl = true;
+            mods.command = true;
+        }
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                events: vec![
+                    Event::Key {
+                        key: Key::E,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: mods,
+                    },
+                    Event::Key {
+                        key: Key::Num3,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| app.update_ui(ctx),
+        );
+
+        let emitted = app
+            .last_agent_event
+            .as_ref()
+            .expect("expected SendToAgentEvent to be received by DaxApp");
+        assert_eq!(emitted.agent_id, "codex");
+        assert_eq!(emitted.agent_label, "Codex");
+        assert_eq!(emitted.text, "# Plan\n\nSend **this** fragment to `codex`.");
+
+        let _ = std::fs::remove_file(&tmp);
     }
 }

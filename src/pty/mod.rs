@@ -2,11 +2,13 @@
 
 mod process_tree;
 
+pub use process_tree::TabProcessInfo;
+
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -244,6 +246,11 @@ impl PtySession {
         self.alive.load(Ordering::SeqCst)
     }
 
+    /// OS process ID of the spawned root shell inside this PTY (if still alive).
+    pub fn shell_pid(&self) -> Option<u32> {
+        self.child.as_ref().and_then(|c| c.process_id())
+    }
+
     /// Cleanly terminate the shell, its foreground/descendant process tree, and release native PTY handles.
     ///
     /// Non-blocking on the calling thread; returns an optional background reaper handle so app shutdown
@@ -385,6 +392,57 @@ impl PtySession {
 fn reap_child_blocking(child: &mut Box<dyn Child + Send + Sync>) {
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Non-blocking background worker that inspects descendant processes for open terminal tabs.
+///
+/// Decoupled from `egui`: communicates via bounded `mpsc` channels and invokes `on_ready`
+/// whenever a fresh batch of `(tab_id, TabProcessInfo)` snapshots is available.
+pub struct ProcessInspector {
+    req_tx: SyncSender<Vec<(u64, u32)>>,
+    res_rx: Receiver<Vec<(u64, TabProcessInfo)>>,
+}
+
+impl ProcessInspector {
+    pub fn start(on_ready: impl Fn() + Send + 'static) -> Option<Self> {
+        let (req_tx, req_rx) = mpsc::sync_channel::<Vec<(u64, u32)>>(4);
+        let (res_tx, res_rx) = mpsc::channel::<Vec<(u64, TabProcessInfo)>>();
+        thread::Builder::new()
+            .name("dax-proc-inspector".to_owned())
+            .spawn(move || {
+                while let Ok(targets) = req_rx.recv() {
+                    let results: Vec<(u64, TabProcessInfo)> = targets
+                        .into_iter()
+                        .map(|(tab_id, pid)| {
+                            (tab_id, process_tree::inspect_descendant_processes(pid))
+                        })
+                        .collect();
+                    if res_tx.send(results).is_err() {
+                        break;
+                    }
+                    on_ready();
+                }
+            })
+            .ok()?;
+        Some(Self { req_tx, res_rx })
+    }
+
+    /// Queue a non-blocking inspection batch; drops cleanly if a scan is already pending.
+    pub fn request_scan(&self, targets: Vec<(u64, u32)>) -> bool {
+        if targets.is_empty() {
+            return false;
+        }
+        self.req_tx.try_send(targets).is_ok()
+    }
+
+    /// Non-blocking drain of the latest completed process-tree snapshots.
+    pub fn drain_results(&self) -> Vec<(u64, TabProcessInfo)> {
+        let mut latest = Vec::new();
+        while let Ok(batch) = self.res_rx.try_recv() {
+            latest = batch;
+        }
+        latest
+    }
 }
 
 impl Drop for PtySession {
