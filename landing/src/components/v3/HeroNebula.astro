@@ -13,7 +13,7 @@ import DaxLogo from './DaxLogo.astro';
       <span class="brand-ver" data-dax-version>v{dax.version}</span>
     </a>
 
-    <nav class="nav-links" aria-label="Primary">
+    <nav id="nav-links" class="nav-links" aria-label="Primary">
       <a href="#features">Features</a>
       <a href="#zero-config">Zero Config</a>
       <a href="#security">Security</a>
@@ -28,6 +28,7 @@ import DaxLogo from './DaxLogo.astro';
         <span>GitHub</span>
       </a>
       <a href="#download" class="nav-dl">Download</a>
+      <button type="button" class="nav-menu" aria-expanded="false" aria-controls="nav-links">Menu</button>
     </div>
   </div>
 </header>
@@ -35,15 +36,12 @@ import DaxLogo from './DaxLogo.astro';
 <section id="top" class="hero">
   <div class="hero-inner">
     <div class="emblem-stage" aria-hidden="true">
-      <div class="nebula-aura"></div>
-      <div class="nebula-core"></div>
       <div class="icon-frame">
-        <DaxLogo size={94} class="hero-icon" />
+        <DaxLogo size={76} class="hero-icon" />
       </div>
     </div>
 
     <a href={dax.releases} target="_blank" rel="noopener noreferrer" class="release-pill">
-      <span class="pulse-dot" aria-hidden="true"></span>
       <span data-dax-version>v{dax.version}</span>
       <span class="sep" aria-hidden="true">·</span>
       <span class="muted-txt">Latest release</span>
@@ -51,7 +49,7 @@ import DaxLogo from './DaxLogo.astro';
 
     <h1 class="hero-title">
       The native Rust terminal<br />
-      for <span class="grad-word">macOS, Windows &amp; Linux</span>
+      for <span class="title-accent">macOS, Windows &amp; Linux</span>
     </h1>
 
     <p class="hero-sub">
@@ -60,13 +58,13 @@ import DaxLogo from './DaxLogo.astro';
 
     <div class="hero-ctas">
       <a href="#download" class="btn-primary">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
           <path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 19h16" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <span>Download <span data-dax-version>v{dax.version}</span></span>
       </a>
       <a href={dax.repo} target="_blank" rel="noopener noreferrer" class="btn-secondary">
-        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
           <path d="m12 3 2.8 5.67 6.26.91-4.53 4.41 1.07 6.24L12 17.27 6.4 20.23l1.07-6.24L2.94 9.58l6.26-.91L12 3Z" stroke-linejoin="round" />
         </svg>
         <span>Star on GitHub</span>
@@ -77,21 +75,20 @@ import DaxLogo from './DaxLogo.astro';
   <div class="showcase-wrap">
     <div class="showcase-controls" role="tablist" aria-label="daX live preview views">
       <button type="button" role="tab" aria-selected="true" class="tab-pill active" id="tab-mac" aria-controls="panel-mac" tabindex="0" data-shot="mac">
-        <span class="dot d1"></span>macOS · Zsh
+        <span>macOS</span><span class="tab-detail">· Zsh</span>
       </button>
       <button type="button" role="tab" aria-selected="false" class="tab-pill" id="tab-win" aria-controls="panel-win" tabindex="-1" data-shot="win">
-        <span class="dot d2"></span>Windows · ConPTY
+        <span>Windows</span><span class="tab-detail">· ConPTY</span>
       </button>
       <button type="button" role="tab" aria-selected="false" class="tab-pill" id="tab-linux" aria-controls="panel-linux" tabindex="-1" data-shot="linux">
-        <span class="dot d2"></span>Linux · Wayland/X11
+        <span>Linux</span><span class="tab-detail">· Wayland/X11</span>
       </button>
       <button type="button" role="tab" aria-selected="false" class="tab-pill" id="tab-md" aria-controls="panel-md" tabindex="-1" data-shot="md">
-        <span class="dot d3"></span>Markdown Viewer
+        <span>Markdown</span><span class="tab-detail">Viewer</span>
       </button>
     </div>
 
     <div class="showcase-frame">
-      <div class="frame-glow" aria-hidden="true"></div>
       <div class="frame-border">
         <div class="shot-panel active" id="panel-mac" role="tabpanel" aria-labelledby="tab-mac" tabindex="0" data-panel="mac">
           <Terminal os="mac" preset="git" tabs={['zsh', 'README.md', 'fish']} />
@@ -111,6 +108,23 @@ import DaxLogo from './DaxLogo.astro';
 </section>
 
 <script>
+  const menuBtn = document.querySelector<HTMLButtonElement>('.nav-menu');
+  const navLinks = document.getElementById('nav-links');
+  if (menuBtn && navLinks) {
+    const setOpen = (open: boolean) => {
+      menuBtn.setAttribute('aria-expanded', String(open));
+      navLinks.classList.toggle('open', open);
+    };
+    menuBtn.addEventListener('click', () => setOpen(!navLinks.classList.contains('open')));
+    navLinks.addEventListener('click', () => setOpen(false));
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && navLinks.classList.contains('open')) {
+        setOpen(false);
+        menuBtn.focus();
+      }
+    });
+  }
+
   const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.showcase-controls [role="tab"]'));
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => {
@@ -137,10 +151,10 @@ import DaxLogo from './DaxLogo.astro';
     position: sticky;
     top: 0;
     z-index: 50;
-    backdrop-filter: blur(18px) saturate(140%);
-    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     background: var(--bg-nav);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    border-bottom: 1px solid var(--border);
   }
   .nav-inner {
     max-width: var(--max-w);
@@ -158,25 +172,18 @@ import DaxLogo from './DaxLogo.astro';
     gap: 10px;
     flex-shrink: 0;
   }
-  .brand-icon {
-    filter: drop-shadow(0 0 12px rgba(var(--accent-rgb-1), 0.4));
-  }
   .brand-name {
     font-family: var(--font-display);
     font-size: 18px;
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: -0.02em;
     color: var(--text);
   }
   .brand-ver {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
-    padding: 2px 8px;
-    border-radius: 999px;
-    color: var(--badge-text);
-    background: var(--badge-bg);
-    border: 1px solid var(--badge-border);
+    color: var(--accent-1);
   }
   .nav-links {
     display: flex;
@@ -187,61 +194,74 @@ import DaxLogo from './DaxLogo.astro';
     font-size: 14px;
     font-weight: 500;
     color: var(--muted);
-    transition: color 0.18s ease;
+    transition: color 160ms var(--ease);
   }
   .nav-links a:hover { color: var(--text); }
   .nav-actions {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     flex-shrink: 0;
   }
   .nav-gh {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     height: 36px;
-    padding: 0 14px;
-    border-radius: 999px;
-    font-size: 13.5px;
+    padding: 0 12px;
+    border-radius: 8px;
+    font-size: 14px;
     font-weight: 500;
-    color: var(--text);
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid var(--border-strong);
-    transition: border-color 0.2s ease, background 0.2s ease;
+    color: var(--muted);
+    transition: color 160ms var(--ease), background-color 160ms var(--ease);
   }
   .nav-gh:hover {
-    background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(var(--accent-rgb-2), 0.55);
+    color: var(--text);
+    background: var(--surface);
   }
   .nav-dl {
     display: inline-flex;
     align-items: center;
     height: 36px;
     padding: 0 16px;
-    border-radius: 999px;
-    font-size: 13.5px;
-    font-weight: 650;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
     color: var(--text-on-accent, #101113);
-    background: var(--grad-btn);
-    box-shadow: 0 0 22px -4px var(--glow-primary);
-    transition: filter 0.2s ease, transform 0.2s ease;
+    background: var(--accent-1);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    transition: background-color 160ms var(--ease), transform 120ms var(--ease);
   }
   .nav-dl:hover {
-    filter: brightness(1.1);
-    transform: translateY(-1px);
+    background: color-mix(in srgb, var(--accent-1) 88%, #ffffff);
   }
+  .nav-dl:active { transform: scale(0.98); }
+  .nav-menu {
+    display: none;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 160ms var(--ease), border-color 160ms var(--ease);
+  }
+  .nav-menu:hover { background: var(--surface-2); }
 
   /* Hero */
   .hero {
     position: relative;
-    padding: 76px 24px 108px;
+    padding: 64px 24px 96px;
     overflow: hidden;
   }
   .hero-inner {
-    max-width: 780px;
+    max-width: 840px;
     width: 100%;
-    margin: 0 auto 64px;
+    margin: 0 auto 48px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -250,111 +270,67 @@ import DaxLogo from './DaxLogo.astro';
 
   .emblem-stage {
     position: relative;
-    width: 210px;
-    height: 168px;
     display: grid;
     place-items: center;
     margin-bottom: 24px;
   }
-  .nebula-aura {
-    position: absolute;
-    width: 360px;
-    height: 260px;
-    border-radius: 50%;
-    background:
-      radial-gradient(circle at 32% 44%, rgba(var(--accent-rgb-1), 0.7) 0%, rgba(var(--accent-rgb-1), 0) 60%),
-      radial-gradient(circle at 70% 54%, rgba(var(--accent-rgb-2), 0.7) 0%, rgba(var(--accent-rgb-2), 0) 62%);
-    filter: blur(50px);
-    pointer-events: none;
-    animation: nebulaPulse 7s ease-in-out infinite alternate;
-  }
-  .nebula-core {
-    position: absolute;
-    width: 156px;
-    height: 156px;
-    border-radius: 50%;
-    background: conic-gradient(from 210deg, var(--accent-1), var(--accent-2), var(--accent-3), var(--accent-1));
-    opacity: 0.42;
-    filter: blur(26px);
-    pointer-events: none;
-  }
   .icon-frame {
-    position: relative;
-    z-index: 2;
-    width: 120px;
-    height: 120px;
-    border-radius: 28px;
+    width: 96px;
+    height: 96px;
+    border-radius: 24px;
     display: grid;
     place-items: center;
-    background: linear-gradient(155deg, rgba(255, 255, 255, 0.11), rgba(10, 8, 18, 0.74));
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
     box-shadow:
-      0 24px 60px -12px var(--glow-primary),
-      0 12px 32px -10px var(--glow-secondary),
-      inset 0 1px 0 rgba(255, 255, 255, 0.22);
-    animation: floatIcon 5.5s ease-in-out infinite;
-  }
-
-  @keyframes nebulaPulse {
-    0% { transform: scale(0.96) rotate(-3deg); opacity: 0.86; }
-    100% { transform: scale(1.06) rotate(4deg); opacity: 1; }
-  }
-  @keyframes floatIcon {
-    0%, 100% { transform: translateY(0px); }
-    50% { transform: translateY(-6px); }
+      inset 0 1px 0 rgba(255, 255, 255, 0.08),
+      0 18px 36px -14px rgba(0, 0, 0, 0.7);
   }
 
   .release-pill {
-    position: relative;
-    z-index: 2;
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 15px;
-    border-radius: 999px;
-    font-size: 13px;
+    padding: 4px 12px;
+    border-radius: 6px;
+    font-family: var(--font-mono);
+    font-size: 12px;
     font-weight: 500;
-    color: var(--text);
-    background: rgba(255, 255, 255, 0.045);
-    border: 1px solid var(--badge-border);
-    margin-bottom: 28px;
-    transition: border-color 0.2s ease, transform 0.2s ease;
+    color: var(--accent-1);
+    background: rgba(var(--accent-rgb-1), 0.08);
+    border: 1px solid rgba(var(--accent-rgb-1), 0.26);
+    margin-bottom: 20px;
+    transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
   }
   .release-pill:hover {
-    border-color: var(--accent-1);
-    transform: translateY(-1px);
-  }
-  .pulse-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--accent-1);
-    box-shadow: 0 0 0 4px rgba(var(--accent-rgb-1), 0.22);
+    background: rgba(var(--accent-rgb-1), 0.14);
+    border-color: rgba(var(--accent-rgb-1), 0.45);
   }
   .release-pill .sep { color: var(--muted-dim); }
-  .release-pill .muted-txt { color: var(--muted); }
+  .release-pill .muted-txt {
+    font-family: var(--font-sans);
+    color: var(--muted);
+    font-weight: 400;
+  }
 
   .hero-title {
-    margin: 0 0 22px;
+    margin: 0 0 20px;
     font-family: var(--font-display);
-    font-size: clamp(2.25rem, 5.6vw, 4.35rem);
-    font-weight: 700;
-    line-height: 1.06;
-    letter-spacing: -0.036em;
+    font-size: clamp(2.15rem, 4.6vw, 3.6rem);
+    font-weight: 600;
+    line-height: 1.08;
+    letter-spacing: -0.03em;
     color: var(--text);
   }
-  .grad-word {
-    background: var(--grad-text);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+  .title-accent {
+    color: var(--accent-1);
   }
 
   .hero-sub {
-    margin: 0 0 38px;
-    max-width: 560px;
-    font-size: clamp(1.05rem, 1.55vw, 1.2rem);
-    line-height: 1.65;
+    margin: 0 0 32px;
+    max-width: 540px;
+    font-size: clamp(1rem, 1.45vw, 1.125rem);
+    line-height: 1.6;
     color: var(--muted);
   }
 
@@ -363,48 +339,46 @@ import DaxLogo from './DaxLogo.astro';
     flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: 14px;
+    gap: 12px;
   }
   .btn-primary {
     display: inline-flex;
     align-items: center;
-    gap: 9px;
-    height: 48px;
-    padding: 0 26px;
-    border-radius: 999px;
+    gap: 8px;
+    height: 44px;
+    padding: 0 20px;
+    border-radius: 8px;
     font-size: 15px;
-    font-weight: 650;
+    font-weight: 500;
     color: var(--text-on-accent, #101113);
-    background: var(--grad-btn);
-    box-shadow:
-      0 1px 0 rgba(255, 255, 255, 0.28) inset,
-      0 14px 34px -8px var(--glow-primary),
-      0 6px 24px -8px var(--glow-secondary);
-    transition: transform 0.2s ease, filter 0.2s ease;
+    background: var(--accent-1);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    transition: background-color 160ms var(--ease), transform 120ms var(--ease);
   }
   .btn-primary:hover {
-    transform: translateY(-2px);
-    filter: brightness(1.09);
+    background: color-mix(in srgb, var(--accent-1) 88%, #ffffff);
   }
+  .btn-primary:active { transform: scale(0.98); }
   .btn-secondary {
     display: inline-flex;
     align-items: center;
-    gap: 9px;
-    height: 48px;
-    padding: 0 24px;
-    border-radius: 999px;
+    gap: 8px;
+    height: 44px;
+    padding: 0 20px;
+    border-radius: 8px;
     font-size: 15px;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text);
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--surface);
     border: 1px solid var(--border-strong);
-    transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    transition: border-color 160ms var(--ease), background-color 160ms var(--ease), transform 120ms var(--ease);
   }
   .btn-secondary:hover {
-    transform: translateY(-2px);
-    background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(var(--accent-rgb-2), 0.55);
+    background: var(--surface-2);
+    border-color: rgba(244, 244, 245, 0.26);
   }
+  .btn-secondary:active { transform: scale(0.98); }
 
   /* Product Showcase */
   .showcase-wrap {
@@ -420,38 +394,41 @@ import DaxLogo from './DaxLogo.astro';
     display: inline-flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 6px;
-    padding: 5px;
-    margin-bottom: 24px;
-    border-radius: 999px;
+    gap: 4px;
+    padding: 4px;
+    margin-bottom: 20px;
+    border-radius: 10px;
     background: var(--surface);
     border: 1px solid var(--border);
   }
   .tab-pill {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    padding: 8px 16px;
-    border: 0;
-    border-radius: 999px;
+    gap: 4px;
+    padding: 8px 14px;
+    border: 1px solid transparent;
+    border-radius: 6px;
     background: transparent;
     color: var(--muted);
     font-family: var(--font-sans);
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
-    transition: color 0.18s ease, background 0.18s ease;
+    transition: color 160ms var(--ease), background-color 160ms var(--ease), border-color 160ms var(--ease);
+  }
+  .tab-detail {
+    color: var(--muted-dim);
+  }
+  .tab-pill.active .tab-detail {
+    color: var(--muted);
   }
   .tab-pill:hover { color: var(--text); }
   .tab-pill.active {
-    color: #ffffff;
-    background: linear-gradient(135deg, rgba(var(--accent-rgb-1), 0.28), rgba(var(--accent-rgb-2), 0.28));
-    box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb-1), 0.45);
+    color: var(--text);
+    background: var(--surface-2);
+    border-color: rgba(var(--accent-rgb-1), 0.42);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
-  .tab-pill .dot { width: 7px; height: 7px; border-radius: 50%; }
-  .dot.d1 { background: var(--accent-1); }
-  .dot.d2 { background: var(--accent-2); }
-  .dot.d3 { background: var(--accent-3); }
 
   .showcase-frame {
     position: relative;
@@ -459,72 +436,86 @@ import DaxLogo from './DaxLogo.astro';
     max-width: 100%;
     min-width: 0;
   }
-  .frame-glow {
-    position: absolute;
-    inset: -28px -20px -32px;
-    border-radius: 32px;
-    background:
-      radial-gradient(60% 70% at 24% 28%, rgba(var(--accent-rgb-1), 0.3), transparent 70%),
-      radial-gradient(60% 70% at 78% 68%, rgba(var(--accent-rgb-2), 0.3), transparent 70%);
-    filter: blur(46px);
-    z-index: 0;
-    pointer-events: none;
-  }
   .frame-border {
     position: relative;
     z-index: 1;
     width: 100%;
     max-width: 100%;
     min-width: 0;
-    padding: 1.5px;
-    border-radius: 16px;
-    background: var(--grad-border);
-    box-shadow: 0 40px 90px -24px rgba(0, 0, 0, 0.78);
+    border-radius: 14px;
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 28px 64px -20px rgba(0, 0, 0, 0.72);
+    overflow: hidden;
   }
   .shot-panel {
     display: none;
-    border-radius: 14.5px;
-    overflow: hidden;
     max-width: 100%;
   }
   .shot-panel.active { display: block; }
   .shot-panel :global(.dax-term),
   .shot-panel :global(.dax-md) {
     border: 0;
+    border-radius: 0;
     box-shadow: none;
     max-width: 100%;
   }
   .shot-panel :global(.dax-term .body) {
-    min-height: 270px;
-    padding: 20px 22px 22px;
+    min-height: 272px;
+    padding: 20px 24px;
     font-size: 13.5px;
   }
 
   @media (max-width: 960px) {
-    .nav-links { display: none; }
+    .nav-menu { display: inline-flex; align-items: center; }
+    .nav-links {
+      display: none;
+      position: absolute;
+      inset: 100% 0 auto;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0;
+      padding: 8px 24px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-links.open { display: flex; }
+    .nav-links a {
+      padding: 12px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-links a:last-child { border-bottom: 0; }
   }
   @media (max-width: 640px) {
-    .nav-inner { padding: 0 16px; height: 58px; }
+    .nav-inner { padding: 0 16px; height: 56px; }
     .brand-ver, .nav-dl { display: none; }
-    .hero { padding: 56px 16px 76px; }
-    .hero-inner { margin-bottom: 48px; }
-    .emblem-stage { width: 170px; height: 144px; margin-bottom: 18px; }
-    .icon-frame { width: 100px; height: 100px; border-radius: 24px; }
-    .release-pill { font-size: 12px; padding: 5px 12px; }
+    .hero { padding: 48px 16px 64px; }
+    .hero-inner { margin-bottom: 36px; }
+    .emblem-stage { margin-bottom: 16px; }
+    .icon-frame { width: 80px; height: 80px; border-radius: 20px; }
+    .icon-frame :global(.hero-icon) { width: 64px; height: 64px; }
+    .release-pill { margin-bottom: 16px; }
     .release-pill .muted-txt, .release-pill .sep { display: none; }
     .hero-ctas { width: 100%; flex-direction: column; }
     .btn-primary, .btn-secondary { width: 100%; justify-content: center; }
-    .showcase-controls { width: 100%; border-radius: 14px; }
-    .showcase-controls { border-radius: 20px; }
-    .tab-pill { padding: 8px 12px; font-size: 12px; }
+    .showcase-controls {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 4px;
+    }
+    .tab-pill {
+      justify-content: center;
+      padding: 8px 6px;
+      font-size: 12px;
+    }
+    .tab-detail { display: none; }
     .shot-panel :global(.dax-term .body) {
-      padding: 14px 12px 16px;
+      padding: 16px 12px;
       font-size: 11.5px;
-      min-height: 230px;
+      min-height: 224px;
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .nebula-aura, .icon-frame { animation: none; }
-    .btn-primary, .btn-secondary, .nav-dl, .release-pill { transition: none; }
+    .btn-primary, .btn-secondary, .nav-dl, .release-pill, .tab-pill { transition: none; }
   }
 </style>

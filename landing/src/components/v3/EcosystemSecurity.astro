@@ -1,11 +1,11 @@
 ---
 const allShells = [
-  { name: 'Zsh', os: 'macOS · Linux', dot: 'var(--accent-1)' },
-  { name: 'Bash', os: 'macOS · Linux', dot: 'var(--accent-2)' },
-  { name: 'Fish', os: 'macOS · Linux', dot: 'var(--accent-3)' },
-  { name: 'Git Bash', os: 'Windows', dot: 'var(--accent-1)' },
-  { name: 'PowerShell', os: 'Windows', dot: 'var(--accent-2)' },
-  { name: 'CMD', os: 'Windows', dot: 'var(--accent-3)' },
+  { name: 'Zsh', os: 'macOS · Linux' },
+  { name: 'Bash', os: 'macOS · Linux' },
+  { name: 'Fish', os: 'macOS · Linux' },
+  { name: 'Git Bash', os: 'Windows' },
+  { name: 'PowerShell', os: 'Windows' },
+  { name: 'CMD', os: 'Windows' },
 ];
 
 const guarantees = [
@@ -38,8 +38,7 @@ const guarantees = [
       <p class="strip-label">Works natively with your shell</p>
       <div class="chip-strip">
         {allShells.map((s) => (
-          <span class="shell-pill" style={`--hue: ${s.dot};`}>
-            <i class="dot" aria-hidden="true"></i>
+          <span class="shell-pill">
             <strong>{s.name}</strong>
             <span class="os">{s.os}</span>
           </span>
@@ -50,8 +49,8 @@ const guarantees = [
     <div class="sec-block">
       <div class="section-head">
         <h2 class="section-title">
-          Hardened by default.<br />
-          <span class="grad-inline">Zero telemetry.</span>
+          Hardened by default<br />
+          <span class="title-sub">Zero telemetry</span>
         </h2>
       </div>
 
@@ -60,13 +59,13 @@ const guarantees = [
           <div class="sec-card">
             <div class="sec-ico" aria-hidden="true">
               {item.icon === 'rust' && (
-                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M12 3 4.5 6v5.5c0 4.7 3.2 8.7 7.5 9.8 4.3-1.1 7.5-5.1 7.5-9.8V6L12 3Z" />
                   <path d="m9 12 2 2 4-4" />
                 </svg>
               )}
               {item.icon === 'offline' && (
-                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M2 2 22 22" />
                   <path d="M8.5 16.7a5 5 0 0 1 7 0" />
                   <path d="M5 12.8a10 10 0 0 1 5.1-2.5M14.8 10.6a10 10 0 0 1 4.2 2.2" />
@@ -74,14 +73,14 @@ const guarantees = [
                 </svg>
               )}
               {item.icon === 'shield' && (
-                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="6" y="4" width="12" height="17" rx="2.5" />
                   <path d="M9 4.5h6v2a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1v-2Z" />
                   <path d="m9.5 12.5 5 5m0-5-5 5" />
                 </svg>
               )}
               {item.icon === 'audit' && (
-                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="4" y="3" width="16" height="18" rx="2.5" />
                   <path d="M8 8h8M8 12h8M8 16h4" />
                   <path d="m14.5 16.5 1.5 1.5 3-3" />
@@ -101,7 +100,7 @@ const guarantees = [
 
 <style>
   .section {
-    padding: 108px 24px;
+    padding: 96px 24px;
     position: relative;
   }
   .container {
@@ -111,114 +110,100 @@ const guarantees = [
 
   .shells-block {
     text-align: center;
-    margin-bottom: 92px;
+    margin-bottom: 80px;
   }
   .strip-label {
-    margin: 0 0 22px;
-    font-family: var(--font-mono);
-    font-size: 12px;
+    margin: 0 0 20px;
+    font-size: 14px;
     font-weight: 500;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--muted-dim);
+    color: var(--muted);
   }
   .chip-strip {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 12px;
+    gap: 8px;
   }
   .shell-pill {
     display: inline-flex;
     align-items: center;
-    gap: 9px;
-    padding: 10px 18px;
-    border-radius: 999px;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 8px;
     background: var(--surface);
     border: 1px solid var(--border);
-    transition: transform 0.2s ease, border-color 0.2s ease;
+    transition: border-color 160ms var(--ease);
   }
   .shell-pill:hover {
-    transform: translateY(-2px);
-    border-color: var(--hue);
-  }
-  .shell-pill .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--hue);
-    box-shadow: 0 0 10px var(--hue);
+    border-color: rgba(var(--accent-rgb-1), 0.45);
   }
   .shell-pill strong {
     font-family: var(--font-display);
-    font-size: 14.5px;
-    font-weight: 600;
+    font-size: 14px;
+    font-weight: 500;
     color: var(--text);
   }
   .shell-pill .os {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 12px;
     color: var(--muted-dim);
   }
 
   .section-head {
     max-width: 580px;
-    margin: 0 auto 52px;
+    margin: 0 auto 48px;
     text-align: center;
   }
   .section-title {
     margin: 0;
     font-family: var(--font-display);
-    font-size: clamp(1.95rem, 3.6vw, 2.85rem);
-    font-weight: 700;
-    line-height: 1.13;
-    letter-spacing: -0.03em;
+    font-size: clamp(1.85rem, 3.2vw, 2.5rem);
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
     color: var(--text);
   }
-  .grad-inline {
-    background: var(--grad-text);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+  .title-sub {
+    color: var(--accent-1);
   }
 
   .sec-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px;
+    gap: 16px;
     max-width: 920px;
     margin: 0 auto;
   }
   .sec-card {
     display: flex;
     align-items: flex-start;
-    gap: 18px;
-    padding: 26px 28px;
-    border-radius: 20px;
+    gap: 16px;
+    padding: 24px;
+    border-radius: 14px;
     background: var(--surface-card);
     border: 1px solid var(--border);
-    transition: border-color 0.22s ease, transform 0.22s ease;
+    transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
   }
   .sec-card:hover {
-    transform: translateY(-2px);
-    border-color: rgba(var(--accent-rgb-1), 0.42);
+    border-color: var(--border-strong);
+    background: var(--surface);
   }
   .sec-ico {
-    width: 40px;
-    height: 40px;
-    border-radius: 11px;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
     flex-shrink: 0;
     display: grid;
     place-items: center;
-    color: var(--accent-3);
-    background: linear-gradient(135deg, rgba(var(--accent-rgb-1), 0.16), rgba(var(--accent-rgb-2), 0.2));
-    border: 1px solid rgba(var(--accent-rgb-1), 0.28);
+    color: var(--accent-1);
+    background: rgba(var(--accent-rgb-1), 0.09);
+    border: 1px solid rgba(var(--accent-rgb-1), 0.22);
   }
   .sec-card h3 {
     margin: 0 0 6px;
     font-family: var(--font-display);
-    font-size: 16.5px;
-    font-weight: 650;
+    font-size: 16px;
+    font-weight: 500;
     color: var(--text);
   }
   .sec-card p {
@@ -232,9 +217,9 @@ const guarantees = [
     .sec-grid { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 640px) {
-    .section { padding: 76px 16px; }
-    .shells-block { margin-bottom: 64px; }
-    .section-head { margin-bottom: 36px; }
+    .section { padding: 64px 16px; }
+    .shells-block { margin-bottom: 56px; }
+    .section-head { margin-bottom: 32px; }
     .sec-card { padding: 20px; }
   }
   @media (prefers-reduced-motion: reduce) {

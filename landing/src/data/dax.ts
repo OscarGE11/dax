@@ -1,16 +1,6 @@
-import { readFileSync } from 'node:fs';
+import cargoToml from '../../../Cargo.toml?raw';
 
-function readCargoVersion(fallback: string): string {
-  try {
-    const cargoToml = readFileSync(new URL('../../../Cargo.toml', import.meta.url), 'utf8');
-    const match = cargoToml.match(/^version\s*=\s*"([^"]+)"/m);
-    return match?.[1] ?? fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-const version = readCargoVersion('0.5.3');
+const version = cargoToml.match(/^version\s*=\s*"([^"]+)"/m)?.[1] ?? '1.0.0';
 
 // Single source of truth for daX product copy, shared by every landing variant.
 export const dax = {

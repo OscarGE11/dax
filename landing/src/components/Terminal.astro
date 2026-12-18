@@ -183,13 +183,15 @@ const lines = presets[preset] ?? presets.git;
   .chevron { color: #737780; font-weight: 700; font-size: 15px; }
   .chevron.err { color: #e06c75; }
   .cmd { color: var(--fg); padding-left: 3px; }
-  .cursor { display: inline-block; width: 8px; height: 16px; background: #f2f4f8; animation: blink 1.1s steps(1) infinite; }
-  @keyframes blink { 50% { opacity: 0; } }
+  .cursor { display: inline-block; width: 8px; height: 16px; background: #f2f4f8; }
   .row :global(.c-green) { color: #98c379; }
   .row :global(.c-red) { color: #e06c75; }
   .row :global(.c-blue) { color: #61afef; }
   .row :global(.c-yellow) { color: #e5c07b; }
   .row :global(.c-muted) { color: #8b93a7; }
-  .row :global(.b) { font-weight: 700; }
-  @media (prefers-reduced-motion: reduce) { .cursor { animation: none; } }
+  .row :global(.b) { font-weight: 600; }
+  @media (max-width: 640px) {
+    .tab:not(.active), .tb-btn.chev { display: none; }
+    .row { flex-wrap: wrap; gap: 6px; }
+  }
 </style>

@@ -6,10 +6,10 @@ import Terminal from '../Terminal.astro';
   <div class="container">
     <div class="section-head">
       <h2 class="section-title">
-        Drop the <span class="grad-inline">dotfile sprawl.</span>
+        Drop the <span class="title-accent">dotfile sprawl</span>
       </h2>
       <p class="section-sub">
-        No prompt frameworks, patched fonts, or theme files to maintain.
+        No prompt frameworks, patched fonts, or theme files to maintain
       </p>
     </div>
 
@@ -35,7 +35,6 @@ import Terminal from '../Terminal.astro';
       </div>
 
       <div class="compare-card after">
-        <div class="after-glow" aria-hidden="true"></div>
         <div class="card-header">
           <span class="status-badge good">With daX</span>
           <span class="card-label">Just open it</span>
@@ -51,7 +50,7 @@ import Terminal from '../Terminal.astro';
 
 <style>
   .section {
-    padding: 108px 24px;
+    padding: 96px 24px;
     position: relative;
   }
   .container {
@@ -60,27 +59,24 @@ import Terminal from '../Terminal.astro';
   }
   .section-head {
     max-width: 580px;
-    margin: 0 auto 56px;
+    margin: 0 auto 48px;
     text-align: center;
   }
   .section-title {
-    margin: 0 0 14px;
+    margin: 0 0 12px;
     font-family: var(--font-display);
-    font-size: clamp(1.95rem, 3.6vw, 2.85rem);
-    font-weight: 700;
-    line-height: 1.13;
-    letter-spacing: -0.03em;
+    font-size: clamp(1.85rem, 3.2vw, 2.5rem);
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
     color: var(--text);
   }
-  .grad-inline {
-    background: var(--grad-text);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+  .title-accent {
+    color: var(--accent-1);
   }
   .section-sub {
     margin: 0;
-    font-size: 16.5px;
+    font-size: 16px;
     line-height: 1.6;
     color: var(--muted);
   }
@@ -88,16 +84,16 @@ import Terminal from '../Terminal.astro';
   .compare-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px;
+    gap: 20px;
     align-items: stretch;
   }
   .compare-card {
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    padding: 28px;
-    border-radius: 22px;
+    gap: 16px;
+    padding: 24px;
+    border-radius: 16px;
     min-width: 0;
   }
   .compare-card.before {
@@ -106,54 +102,37 @@ import Terminal from '../Terminal.astro';
   }
   .compare-card.after {
     background: var(--surface-featured);
-    border: 1px solid rgba(var(--accent-rgb-1), 0.36);
-    box-shadow:
-      0 24px 60px -24px var(--glow-primary),
-      0 14px 40px -20px var(--glow-secondary),
-      inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(var(--accent-rgb-1), 0.34);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
     overflow: hidden;
-  }
-  .after-glow {
-    position: absolute;
-    top: -80px;
-    right: -60px;
-    width: 240px;
-    height: 200px;
-    background: radial-gradient(circle, rgba(var(--accent-rgb-1), 0.25), rgba(var(--accent-rgb-2), 0.16) 50%, transparent 72%);
-    filter: blur(28px);
-    pointer-events: none;
   }
 
   .card-header {
-    position: relative;
-    z-index: 1;
     display: flex;
     align-items: center;
     gap: 10px;
   }
   .status-badge {
     font-family: var(--font-mono);
-    font-size: 11px;
-    font-weight: 600;
-    padding: 4px 10px;
-    border-radius: 999px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 3px 8px;
+    border-radius: 6px;
   }
   .status-badge.bad {
-    color: #fca5a5;
-    background: rgba(239, 68, 68, 0.14);
-    border: 1px solid rgba(239, 68, 68, 0.28);
+    color: #e5a3a6;
+    background: rgba(229, 72, 77, 0.12);
+    border: 1px solid rgba(229, 72, 77, 0.24);
   }
   .status-badge.good {
-    color: var(--badge-text);
-    background: var(--badge-bg);
-    border: 1px solid var(--badge-border);
+    color: var(--accent-1);
+    background: rgba(var(--accent-rgb-1), 0.12);
+    border: 1px solid rgba(var(--accent-rgb-1), 0.28);
   }
   .card-label {
     font-family: var(--font-display);
-    font-size: 16px;
-    font-weight: 600;
+    font-size: 15px;
+    font-weight: 500;
     color: var(--text);
   }
 
@@ -161,8 +140,8 @@ import Terminal from '../Terminal.astro';
     flex: 1;
     width: 100%;
     min-width: 0;
-    border-radius: 14px;
-    background: rgba(8, 7, 13, 0.78);
+    border-radius: 10px;
+    background: #101113;
     border: 1px solid var(--border);
     display: flex;
     align-items: center;
@@ -174,18 +153,16 @@ import Terminal from '../Terminal.astro';
     font-family: var(--font-mono);
     font-size: 12.5px;
     line-height: 1.75;
-    color: #d6d3e1;
+    color: #d4d4d8;
     overflow-x: auto;
   }
-  .code-sprawl .cm { color: #6e6980; }
+  .code-sprawl .cm { color: #7e828c; }
   .code-sprawl .fn { color: var(--accent-3); }
-  .code-sprawl .kw { color: var(--accent-2); }
-  .code-sprawl .str { color: #9c95b0; }
-  .code-sprawl .err { color: #f87171; font-weight: 600; }
+  .code-sprawl .kw { color: #a1a1aa; }
+  .code-sprawl .str { color: #a1a1aa; }
+  .code-sprawl .err { color: #e56b70; font-weight: 500; }
 
   .dax-preview-wrap {
-    position: relative;
-    z-index: 1;
     flex: 1;
     min-width: 0;
     display: flex;
@@ -196,26 +173,27 @@ import Terminal from '../Terminal.astro';
     display: flex;
     flex-direction: column;
     max-width: 100%;
-    box-shadow: 0 20px 50px -22px rgba(0, 0, 0, 0.72);
+    border-radius: 10px;
+    box-shadow: none;
   }
   .dax-preview-wrap :global(.dax-term .body) {
     flex: 1;
     font-size: 12.5px;
-    padding: 18px 16px 20px;
+    padding: 16px;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 5px;
+    gap: 4px;
   }
 
   @media (max-width: 960px) {
     .compare-grid { grid-template-columns: minmax(0, 1fr); }
   }
   @media (max-width: 640px) {
-    .section { padding: 76px 16px; }
-    .section-head { margin-bottom: 40px; }
-    .compare-card { padding: 18px; }
-    .code-sprawl pre { font-size: 11px; padding: 14px; }
-    .dax-preview-wrap :global(.dax-term .body) { font-size: 11px; }
+    .section { padding: 64px 16px; }
+    .section-head { margin-bottom: 32px; }
+    .compare-card { padding: 16px; }
+    .code-sprawl pre { font-size: 11.5px; padding: 14px; }
+    .dax-preview-wrap :global(.dax-term .body) { font-size: 11.5px; }
   }
 </style>

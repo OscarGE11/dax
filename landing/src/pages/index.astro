@@ -17,7 +17,7 @@ import DownloadFooter from '../components/v3/DownloadFooter.astro';
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap"
       rel="stylesheet"
     />
     <script is:inline>
@@ -31,10 +31,6 @@ import DownloadFooter from '../components/v3/DownloadFooter.astro';
   </Fragment>
 
   <div class="v3-root">
-    <div class="bg-grid" aria-hidden="true"></div>
-    <div class="bg-noise" aria-hidden="true"></div>
-    <div class="bg-nebula-top" aria-hidden="true"></div>
-
     <div class="v3-content">
       <HeroNebula />
       <main>
@@ -101,7 +97,7 @@ import DownloadFooter from '../components/v3/DownloadFooter.astro';
       }
 
       btn.classList.add('copied');
-      if (label) label.textContent = 'Copied!';
+      if (label) label.textContent = 'Copied';
       window.setTimeout(() => {
         btn.classList.remove('copied');
         if (label && original) label.textContent = original;
@@ -111,7 +107,7 @@ import DownloadFooter from '../components/v3/DownloadFooter.astro';
 
   // Sync displayed release version with the latest public GitHub Release
   (async () => {
-    const CACHE_KEY = 'dax_latest_release_v1';
+    const CACHE_KEY = 'dax_latest_release_v2';
     const CACHE_TTL_MS = 10 * 60 * 1000;
     const SEMVER_RE = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/;
     const versionEls = document.querySelectorAll<HTMLElement>('[data-dax-version]');
@@ -171,6 +167,7 @@ import DownloadFooter from '../components/v3/DownloadFooter.astro';
     --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
     --font-display: 'Space Grotesk', 'Inter', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
 
     position: relative;
     width: 100%;
@@ -179,51 +176,15 @@ import DownloadFooter from '../components/v3/DownloadFooter.astro';
     background: var(--bg);
     color: var(--text);
     font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
     overflow-x: clip;
-    transition: background-color 0.25s ease, color 0.25s ease;
+    transition: background-color 0.2s var(--ease), color 0.2s var(--ease);
   }
 
   .v3-root :global(a:focus-visible),
   .v3-root :global(button:focus-visible) {
     outline: 2px solid var(--accent-1);
     outline-offset: 2px;
-  }
-
-  .bg-grid {
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    background-image:
-      linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
-      linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
-    background-size: 56px 56px;
-    mask-image: radial-gradient(ellipse 85% 65% at 50% 12%, #000 35%, rgba(0, 0, 0, 0.25) 75%, transparent 100%);
-    -webkit-mask-image: radial-gradient(ellipse 85% 65% at 50% 12%, #000 35%, rgba(0, 0, 0, 0.25) 75%, transparent 100%);
-  }
-
-  .bg-noise {
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    pointer-events: none;
-    opacity: 0.032;
-    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  }
-
-  .bg-nebula-top {
-    position: absolute;
-    top: -120px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: min(1240px, 100vw);
-    height: 620px;
-    z-index: 0;
-    pointer-events: none;
-    background:
-      radial-gradient(46% 52% at 36% 30%, rgba(var(--accent-rgb-1), 0.2), transparent 70%),
-      radial-gradient(44% 50% at 64% 34%, rgba(var(--accent-rgb-2), 0.2), transparent 72%);
-    filter: blur(60px);
   }
 
   .v3-content {
@@ -235,13 +196,6 @@ import DownloadFooter from '../components/v3/DownloadFooter.astro';
     max-width: var(--max-w);
     margin: 0 auto;
     height: 1px;
-    background: linear-gradient(
-      90deg,
-      transparent 0%,
-      rgba(var(--accent-rgb-1), 0.26) 28%,
-      rgba(var(--accent-rgb-2), 0.3) 50%,
-      rgba(var(--accent-rgb-1), 0.22) 72%,
-      transparent 100%
-    );
+    background: var(--border);
   }
 </style>

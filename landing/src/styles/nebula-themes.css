@@ -16,18 +16,18 @@
 [data-theme='graphite-coral'] {
   /* Surfaces */
   --bg: #101113;
-  --bg-nav: rgba(16, 17, 19, 0.84);
-  --surface: #191b1f;
-  --surface-2: #23262c;
-  --surface-card: linear-gradient(180deg, #1b1d22 0%, #16181c 100%);
-  --surface-featured: linear-gradient(165deg, #1e2025 0%, #15171a 100%);
-  --border: #34373d;
-  --border-strong: #454952;
+  --bg-nav: rgba(16, 17, 19, 0.92);
+  --surface: #181a1e;
+  --surface-2: #22252b;
+  --surface-card: #16181c;
+  --surface-featured: #191c21;
+  --border: rgba(244, 244, 245, 0.09);
+  --border-strong: rgba(244, 244, 245, 0.16);
 
   /* Typography */
   --text: #f4f4f5;
   --muted: #a1a1aa;
-  --muted-dim: #737780;
+  --muted-dim: #838791;
   --text-on-accent: #101113;
 
   /* Core Accents */
@@ -37,29 +37,29 @@
   --accent-rgb-1: 255, 120, 73;
   --accent-rgb-2: 115, 119, 128;
 
-  /* Semantic gradients & glows (clean, tactile, understated) */
-  --grad-primary: linear-gradient(135deg, #ff7849 0%, #ff9068 100%);
+  /* Semantic tokens */
+  --grad-primary: #ff7849;
   --grad-btn: #ff7849;
-  --grad-text: linear-gradient(96deg, #ff9f7a 0%, #ff7849 58%, #f4f4f5 100%);
-  --grad-border: linear-gradient(145deg, rgba(255, 120, 73, 0.58) 0%, #34373d 48%, rgba(115, 119, 128, 0.45) 100%);
-  --glow-primary: rgba(255, 120, 73, 0.32);
-  --glow-secondary: rgba(115, 119, 128, 0.2);
+  --grad-text: #f4f4f5;
+  --grad-border: rgba(244, 244, 245, 0.14);
+  --glow-primary: transparent;
+  --glow-secondary: transparent;
 
   /* Chips & badges */
-  --badge-text: #ff9f7a;
-  --badge-bg: rgba(255, 120, 73, 0.12);
-  --badge-border: rgba(255, 120, 73, 0.34);
-  --code-text: #ff9c78;
+  --badge-text: #d4d4d8;
+  --badge-bg: rgba(244, 244, 245, 0.05);
+  --badge-border: rgba(244, 244, 245, 0.12);
+  --code-text: #e4e4e7;
 
-  /* Icon tiles (monochrome graphite + coral pop — cohesive & calm) */
-  --tile-1: #ff7849;
-  --tile-2: #23262c;
-  --tile-3: #23262c;
-  --tile-4: #23262c;
-  --tile-5: #23262c;
-  --tile-6: #23262c;
-  --tile-icon: #ff7849;
-  --tile-icon-primary: #101113;
+  /* Icon tiles */
+  --tile-1: #22252b;
+  --tile-2: #22252b;
+  --tile-3: #22252b;
+  --tile-4: #22252b;
+  --tile-5: #22252b;
+  --tile-6: #22252b;
+  --tile-icon: #a1a1aa;
+  --tile-icon-primary: #a1a1aa;
 
   /* Brand logo */
   --logo-bg: #191b1f;

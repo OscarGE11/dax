@@ -8,7 +8,7 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
   <div class="container">
     <div class="section-head">
       <h2 class="section-title">
-        Install daX in <span class="grad-inline">seconds</span>
+        Install daX in <span class="title-accent">seconds</span>
       </h2>
       <p class="section-sub">
         <span data-dax-version>v{dax.version}</span> installers on GitHub Releases with <code class="inline-code">SHA256SUMS.txt</code> and build provenance attestations.
@@ -21,15 +21,15 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
           <div class="dl-top">
             <div class="dl-os-badge">
               {idx === 0 ? (
-                <svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
                   <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94 1-3.08-.96.04-2.13.64-2.82 1.45-.61.7-.115 1.85-1 2.96 1.07.08 2.15-.52 2.82-1.33Z"/>
                 </svg>
               ) : idx === 1 ? (
-                <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true">
                   <path d="M3 4.5 11.2 3.3v8.1H3V4.5Zm9.4-1.4L21 2v9.4h-8.6V3.1ZM3 12.6h8.2v8.1L3 19.5v-6.9Zm9.4 0H21V22l-8.6-1.2v-8.2Z"/>
                 </svg>
               ) : (
-                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="3" y="4" width="18" height="16" rx="3" />
                   <path d="m7.5 9.5 3 2.5-3 2.5" />
                   <path d="M12.5 14.5h4" />
@@ -45,7 +45,7 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
           <p class="dl-note">{d.note}</p>
 
           <a href={dax.releases} target="_blank" rel="noopener noreferrer" class="dl-btn">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
               <path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 19h16" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
             <span>Download for {d.os}</span>
@@ -64,7 +64,7 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
 
     <aside class="verify-notice" aria-label="Release verification notice">
       <div class="notice-ico" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3 4.5 6v5.5c0 4.7 3.2 8.7 7.5 9.8 4.3-1.1 7.5-5.1 7.5-9.8V6L12 3Z" />
           <path d="M12 9v4" />
           <circle cx="12" cy="16.5" r="0.6" fill="currentColor" />
@@ -99,7 +99,7 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
 
 <style>
   .section {
-    padding: 108px 24px 116px;
+    padding: 96px 24px 104px;
     position: relative;
   }
   .container {
@@ -108,23 +108,20 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
   }
   .section-head {
     max-width: 580px;
-    margin: 0 auto 52px;
+    margin: 0 auto 48px;
     text-align: center;
   }
   .section-title {
-    margin: 0 0 14px;
+    margin: 0 0 12px;
     font-family: var(--font-display);
-    font-size: clamp(1.95rem, 3.6vw, 2.85rem);
-    font-weight: 700;
-    line-height: 1.13;
-    letter-spacing: -0.03em;
+    font-size: clamp(1.85rem, 3.2vw, 2.5rem);
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.025em;
     color: var(--text);
   }
-  .grad-inline {
-    background: var(--grad-text);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
+  .title-accent {
+    color: var(--accent-1);
   }
   .section-sub {
     margin: 0;
@@ -135,74 +132,66 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
   .inline-code {
     font-family: var(--font-mono);
     font-size: 0.88em;
-    padding: 2px 7px;
-    border-radius: 6px;
-    color: var(--code-text);
-    background: var(--badge-bg);
-    border: 1px solid var(--badge-border);
+    padding: 2px 6px;
+    border-radius: 5px;
+    color: var(--accent-3);
+    background: rgba(var(--accent-rgb-1), 0.08);
+    border: 1px solid rgba(var(--accent-rgb-1), 0.2);
   }
 
   .dl-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 20px;
-    margin-bottom: 24px;
+    gap: 16px;
+    margin-bottom: 20px;
   }
   .dl-card {
-    padding: 28px;
-    border-radius: 20px;
+    padding: 24px;
+    border-radius: 14px;
     min-width: 0;
     background: var(--surface-card);
     border: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: 18px;
-    transition: border-color 0.22s ease, transform 0.22s ease, box-shadow 0.22s ease;
+    gap: 16px;
+    transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
   }
   .dl-card:hover {
-    transform: translateY(-2px);
-    border-color: rgba(var(--accent-rgb-1), 0.5);
-    box-shadow: 0 24px 50px -24px var(--glow-primary);
-  }
-  .dl-card.win:hover {
-    border-color: rgba(var(--accent-rgb-2), 0.52);
-    box-shadow: 0 24px 50px -24px var(--glow-secondary);
+    border-color: var(--border-strong);
+    background: var(--surface);
   }
   .dl-top {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 12px;
   }
   .dl-os-badge {
-    width: 46px;
-    height: 46px;
-    border-radius: 13px;
+    width: 40px;
+    height: 40px;
+    border-radius: 8px;
     display: grid;
     place-items: center;
-    color: var(--tile-icon, #ff7849);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-  }
-  .dl-card.win .dl-os-badge {
-    color: var(--tile-icon, #ff7849);
-    background: var(--surface-2);
+    color: var(--accent-1);
+    background: rgba(var(--accent-rgb-1), 0.09);
+    border: 1px solid rgba(var(--accent-rgb-1), 0.22);
+    flex-shrink: 0;
   }
   .dl-card h3 {
     margin: 0 0 2px;
     font-family: var(--font-display);
-    font-size: 20px;
-    font-weight: 700;
+    font-size: 18px;
+    font-weight: 600;
     color: var(--text);
   }
   .arch-tag {
     font-family: var(--font-mono);
     font-size: 12px;
-    color: var(--accent-3);
+    color: var(--muted-dim);
   }
-  .dl-card.win .arch-tag { color: var(--badge-text); }
   .dl-note {
     margin: 0;
     font-size: 14px;
+    line-height: 1.55;
     color: var(--muted);
     flex: 1;
   }
@@ -210,39 +199,38 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 9px;
-    height: 44px;
-    padding: 0 20px;
-    border-radius: 999px;
-    font-size: 14.5px;
-    font-weight: 650;
+    gap: 8px;
+    height: 40px;
+    padding: 0 16px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
     color: var(--text-on-accent, #101113);
-    background: var(--grad-btn);
-    box-shadow: 0 10px 28px -10px var(--glow-primary);
-    transition: filter 0.18s ease, transform 0.18s ease;
+    background: var(--accent-1);
+    border: 1px solid transparent;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    transition: background-color 160ms var(--ease), transform 120ms var(--ease);
   }
   .dl-btn:hover {
-    filter: brightness(1.1);
-    transform: translateY(-1px);
+    background: color-mix(in srgb, var(--accent-1) 88%, #ffffff);
   }
+  .dl-btn:active { transform: scale(0.98); }
 
   .source-strip {
     display: flex;
     align-items: center;
-    gap: 14px;
-    padding: 14px 16px 14px 20px;
-    border-radius: 16px;
+    gap: 16px;
+    padding: 12px 16px;
+    border-radius: 12px;
     background: var(--surface);
     border: 1px solid var(--border);
     min-width: 0;
   }
   .src-label {
     flex-shrink: 0;
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--accent-3);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--muted);
   }
   .cmd-text {
     flex: 1;
@@ -250,55 +238,54 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
     overflow-x: auto;
     white-space: nowrap;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 12.5px;
     color: var(--text);
-    opacity: 0.86;
     scrollbar-width: none;
   }
   .copy-btn {
     flex-shrink: 0;
     height: 32px;
-    padding: 0 14px;
-    border-radius: 9px;
+    padding: 0 12px;
+    border-radius: 6px;
     border: 1px solid var(--border-strong);
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--surface-2);
     color: var(--text);
     font-family: var(--font-mono);
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
-    transition: background 0.18s ease, border-color 0.18s ease;
+    transition: background-color 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease);
   }
   .copy-btn:hover {
-    background: rgba(var(--accent-rgb-1), 0.2);
-    border-color: rgba(var(--accent-rgb-1), 0.55);
+    background: rgba(244, 244, 245, 0.1);
+    border-color: rgba(244, 244, 245, 0.28);
   }
   .copy-btn.copied {
-    background: rgba(35, 122, 99, 0.35);
-    border-color: rgba(45, 212, 191, 0.55);
-    color: #ccfbf1;
+    background: rgba(76, 195, 138, 0.16);
+    border-color: rgba(76, 195, 138, 0.4);
+    color: #9ae6c0;
   }
 
   .verify-notice {
-    margin-top: 20px;
-    padding: 18px 20px;
-    border-radius: 16px;
-    background: var(--surface);
+    margin-top: 16px;
+    padding: 16px 20px;
+    border-radius: 12px;
+    background: var(--surface-card);
     border: 1px solid var(--border);
     display: flex;
     align-items: flex-start;
     gap: 14px;
   }
   .notice-ico {
-    width: 34px;
-    height: 34px;
-    border-radius: 10px;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
     flex-shrink: 0;
     display: grid;
     place-items: center;
-    color: var(--accent-3);
-    background: var(--badge-bg);
-    border: 1px solid var(--badge-border);
+    color: var(--accent-1);
+    background: rgba(var(--accent-rgb-1), 0.09);
+    border: 1px solid rgba(var(--accent-rgb-1), 0.22);
   }
   .notice-body {
     overflow-wrap: anywhere;
@@ -308,7 +295,7 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
     margin: 0 0 4px;
     font-family: var(--font-display);
     font-size: 14px;
-    font-weight: 650;
+    font-weight: 500;
     color: var(--text);
   }
   .notice-text {
@@ -319,7 +306,7 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
   }
 
   .footer {
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    border-top: 1px solid var(--border);
     padding: 32px 24px;
   }
   .footer-inner {
@@ -337,7 +324,7 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
     gap: 10px;
     font-family: var(--font-display);
     font-size: 16px;
-    font-weight: 700;
+    font-weight: 600;
     color: var(--text);
   }
   .foot-meta {
@@ -352,9 +339,9 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
     gap: 24px;
   }
   .foot-links a {
-    font-size: 13.5px;
+    font-size: 14px;
     color: var(--muted);
-    transition: color 0.18s ease;
+    transition: color 160ms var(--ease);
   }
   .foot-links a:hover { color: var(--text); }
 
@@ -364,10 +351,13 @@ const fullBuildCmd = `${dax.cloneCmd} && ${dax.buildCmd}`;
     .src-label { width: 100%; }
   }
   @media (max-width: 640px) {
-    .section { padding: 76px 16px 84px; }
-    .dl-card { padding: 22px; }
+    .section { padding: 64px 16px 72px; }
+    .dl-card { padding: 20px; }
     .cmd-text { font-size: 11.5px; }
     .verify-notice { padding: 16px; }
     .footer { padding: 28px 16px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dl-card, .dl-btn, .copy-btn { transition: none; }
   }
 </style>
