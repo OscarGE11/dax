@@ -5,6 +5,19 @@ All notable changes to **daX** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-18
+
+### Added
+- Click HTTP and HTTPS links in terminal output to open them in the default browser. Drag across a link to select text.
+
+### Changed
+- Load the Markdown viewer's bold and italic fonts when the first document opens.
+- Compact sparse scrollback rows while preserving the 5,000-line history, text selection and styled cells.
+- Release excess PTY buffer capacity after large bursts drain.
+
+### Fixed
+- Launch terminal tabs without inheriting the parent process's `NO_COLOR` setting so tools such as Next.js can emit ANSI colors.
+
 ## [0.9.0] - 2026-12-18
 
 ### Added
@@ -158,6 +171,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial native Rust terminal implementation with Windows ConPTY, VTE grid, rounded borderless window, and GPU-rendered 2-pill CWD/Git Powerline prompt.
 - Security hardening for paste handling, shell discovery, and local-only Git inspection, plus `Cargo.lock` tracking and CI/release workflows.
 
+[1.0.0]: https://github.com/OscarGE11/dax/compare/v0.9.0...v1.0.0
 [0.5.2]: https://github.com/OscarGE11/dax/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/OscarGE11/dax/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/OscarGE11/dax/compare/v0.4.2...v0.5.0

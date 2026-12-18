@@ -424,6 +424,8 @@ pub fn build_launch_command(
     let mut cmd = CommandBuilder::new(&profile.executable);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
+    // A launcher may disable colors for its own output. daX renders ANSI colors.
+    cmd.env_remove("NO_COLOR");
 
     if let Some(dir) = cwd {
         cmd.cwd(dir);
@@ -1312,6 +1314,7 @@ mod tests {
             available: true,
         };
         let pwsh_cmd = build_launch_command(&pwsh_profile, Some(&cwd)).unwrap();
+        assert!(pwsh_cmd.get_env("NO_COLOR").is_none());
         let pwsh_argv: Vec<String> = pwsh_cmd
             .get_argv()
             .iter()

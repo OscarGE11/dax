@@ -1,7 +1,7 @@
 //! GPU-accelerated terminal grid renderer, blinking cursor, subtle scrollbar,
 //! smooth mouse-wheel scrollback, and pill-aware click-drag text selection.
 
-use std::time::Duration;
+use std::{ops::Range, time::Duration};
 
 use eframe::egui::{
     self, pos2, text::LayoutJob, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, Id,
@@ -9,7 +9,7 @@ use eframe::egui::{
 };
 
 use crate::term::TerminalState;
-use crate::types::{theme, BufferPos, RgbColor};
+use crate::types::{theme, BufferPos, Cell, RgbColor};
 use crate::ui::input::copy_to_clipboard;
 use crate::ui::pills::{color32, paint_prompt_pills, PILL_TRAILING_GAP};
 
@@ -26,6 +26,7 @@ pub struct ViewportInteractionState {
     pub dragging_selection: bool,
     pub dragging_scrollbar: bool,
     pub scroll_accum: f32,
+    pressed_link: Option<(usize, Range<usize>, String)>,
 }
 
 /// Output actions from rendering the terminal viewport for the active tab.
@@ -249,6 +250,21 @@ pub fn show_terminal_view(
             painter.rect_filled(rect, CornerRadius::ZERO, bg_color);
         }
 
+        // Paint selection highlight across trailing compacted default cells up to logical_cols.
+        let logical_cols = row.logical_cols.max(cell_count);
+        if let Some((tail_start, tail_end)) =
+            trailing_selection_cols(buf_line, cell_count, logical_cols, selection)
+        {
+            let rect = Rect::from_min_max(
+                pos2(row_x0 + tail_start as f32 * char_width, row_y),
+                pos2(
+                    row_x0 + (tail_end + 1) as f32 * char_width,
+                    row_y + row_height,
+                ),
+            );
+            painter.rect_filled(rect, CornerRadius::ZERO, color32(theme::SELECTION_BG));
+        }
+
         // Pass 2: Batched foreground text runs & underlines (single LayoutJob per styled span
         // so TrueColor gradients like TUI shimmers don't explode into thousands of draw calls).
         let mut col = 0;
@@ -437,12 +453,8 @@ pub fn show_terminal_view(
     }
 
     if !allow_pointer_interaction {
+        interaction.pressed_link = None;
         return output;
-    }
-
-    // I-beam cursor when hovering inside the terminal text area
-    if resp.hovered() && !pointer_on_scrollbar {
-        ctx.set_cursor_icon(CursorIcon::Text);
     }
 
     // Smooth mouse-wheel scrollback
@@ -480,6 +492,64 @@ pub fn show_terminal_view(
         total_lines,
         cols,
     };
+
+    let hovered_link = if resp.hovered() && !pointer_on_scrollbar {
+        let link = ctx.input(|i| i.pointer.hover_pos()).and_then(|pos| {
+            if !painter.clip_rect().contains(pos) || pos.y < grid_origin.y {
+                return None;
+            }
+            let row = ((pos.y - grid_origin.y) / row_height) as usize;
+            let offset = *row_x_offsets.get(row)?;
+            let x = pos.x - grid_origin.x - offset;
+            if x < 0.0 {
+                return None;
+            }
+            let col = (x / char_width) as usize;
+            let visible = term.visible_rows();
+            let (cols, url) = http_link_at(&visible.get(row)?.cells, col)?;
+            Some((row, cols, url))
+        });
+        ctx.set_cursor_icon(if link.is_some() && !resp.dragged() {
+            CursorIcon::PointingHand
+        } else {
+            CursorIcon::Text
+        });
+        link
+    } else {
+        None
+    };
+
+    if let Some((row, cols, _)) = &hovered_link {
+        let x = grid_origin.x + row_x_offsets[*row];
+        let y = grid_origin.y + (*row + 1) as f32 * row_height - 2.0;
+        painter.line_segment(
+            [
+                pos2(x + cols.start as f32 * char_width, y),
+                pos2(x + cols.end as f32 * char_width, y),
+            ],
+            Stroke::new(1.0_f32, color32(theme::FG_DEFAULT)),
+        );
+    }
+
+    if primary_pressed {
+        interaction.pressed_link = hovered_link
+            .as_ref()
+            .map(|(row, cols, url)| (start_line + row, cols.clone(), url.clone()));
+    }
+    if !primary_down {
+        if let (Some((line, pressed_cols, pressed_url)), Some((row, cols, url))) =
+            (interaction.pressed_link.take(), hovered_link)
+        {
+            if resp.clicked_by(PointerButton::Primary)
+                && !resp.double_clicked_by(PointerButton::Primary)
+                && line == start_line + row
+                && pressed_cols == cols
+                && pressed_url == url
+            {
+                ctx.open_url(egui::OpenUrl::new_tab(url));
+            }
+        }
+    }
 
     if primary_pressed && !pointer_on_scrollbar {
         if let Some(pos) = interact_pos {
@@ -544,6 +614,105 @@ pub fn show_terminal_view(
     output
 }
 
+/// Find the HTTP(S) URL under a column in one displayed row.
+fn http_link_at(cells: &[Cell], col: usize) -> Option<(Range<usize>, String)> {
+    let prefix_at = |start: usize, prefix: &str| {
+        cells.get(start..start + prefix.len()).is_some_and(|slice| {
+            slice
+                .iter()
+                .zip(prefix.bytes())
+                .all(|(cell, byte)| cell.ch.eq_ignore_ascii_case(&(byte as char)))
+        })
+    };
+    cells.get(col)?;
+    let mut start = 0;
+    while start <= col {
+        let scheme_len = if start > 0
+            && (cells[start - 1].ch.is_alphanumeric()
+                || matches!(cells[start - 1].ch, '+' | '-' | '.'))
+        {
+            0
+        } else if prefix_at(start, "https://") {
+            8
+        } else if prefix_at(start, "http://") {
+            7
+        } else {
+            0
+        };
+        if scheme_len == 0 {
+            start += 1;
+            continue;
+        }
+
+        let host = start + scheme_len;
+        let mut end = host;
+        let mut parens = 0usize;
+        let mut brackets = 0usize;
+        for cell in &cells[host..] {
+            match cell.ch {
+                ch if ch.is_whitespace() || ch.is_control() => break,
+                '<' | '>' | '"' | '\'' | '`' | '\\' => break,
+                '(' => parens += 1,
+                '[' => brackets += 1,
+                ')' if parens == 0 => break,
+                ']' if brackets == 0 => break,
+                ')' => parens -= 1,
+                ']' => brackets -= 1,
+                _ => {}
+            }
+            end += 1;
+        }
+        let next = end.max(start + 1);
+        while end > host && matches!(cells[end - 1].ch, '.' | ',' | ';' | ':' | '!' | '?') {
+            end -= 1;
+        }
+        if end > host
+            && cells[host..end]
+                .iter()
+                .take_while(|cell| !matches!(cell.ch, '/' | '?' | '#'))
+                .any(|cell| cell.ch.is_alphanumeric())
+            && col < end
+        {
+            return Some((
+                start..end,
+                cells[start..end].iter().map(|cell| cell.ch).collect(),
+            ));
+        }
+        start = next;
+    }
+    None
+}
+
+/// Compute the inclusive column span `(start, end)` in `cell_count..logical_cols` covered
+/// by `selection` on `buf_line`, so compacted trailing default cells still highlight.
+fn trailing_selection_cols(
+    buf_line: usize,
+    cell_count: usize,
+    logical_cols: usize,
+    selection: Option<(BufferPos, BufferPos)>,
+) -> Option<(usize, usize)> {
+    if cell_count >= logical_cols {
+        return None;
+    }
+    let (sel_start, sel_end) = selection?;
+    if buf_line < sel_start.line || buf_line > sel_end.line {
+        return None;
+    }
+    let s_col = if buf_line == sel_start.line {
+        sel_start.col
+    } else {
+        0
+    };
+    let e_col = if buf_line == sel_end.line {
+        sel_end.col
+    } else {
+        logical_cols - 1
+    };
+    let tail_start = s_col.max(cell_count);
+    let tail_end = e_col.min(logical_cols - 1);
+    (tail_start <= tail_end).then_some((tail_start, tail_end))
+}
+
 /// Find inclusive `(start_col, end_col)` of the non-whitespace word containing `col`.
 fn word_bounds_at(cells: &[crate::types::Cell], col: usize) -> Option<(usize, usize)> {
     if col >= cells.len() {
@@ -569,6 +738,100 @@ mod tests {
     use super::*;
 
     #[test]
+    fn terminal_links_use_cell_columns_and_exclude_surrounding_punctuation() {
+        let line = "á (http://localhost:3000), HTTPS://[::1]:3000/a(b).";
+        let cells: Vec<_> = line
+            .chars()
+            .map(|ch| Cell {
+                ch,
+                ..Cell::default()
+            })
+            .collect();
+        let (cols, url) = http_link_at(&cells, 10).unwrap();
+        assert_eq!(cols, 3..24);
+        assert_eq!(url, "http://localhost:3000");
+        assert_eq!(http_link_at(&cells, 24), None);
+        assert_eq!(
+            http_link_at(&cells, 34).unwrap().1,
+            "HTTPS://[::1]:3000/a(b)"
+        );
+        for line in [
+            "file:///tmp/file",
+            "javascript:alert(1)",
+            "http:///example",
+            "xhttp://localhost",
+        ] {
+            let cells: Vec<_> = line
+                .chars()
+                .map(|ch| Cell {
+                    ch,
+                    ..Cell::default()
+                })
+                .collect();
+            assert!((0..cells.len()).all(|col| http_link_at(&cells, col).is_none()));
+        }
+    }
+
+    #[test]
+    fn terminal_click_opens_url_and_drag_selects_text() {
+        let ctx = egui::Context::default();
+        let mut term = TerminalState::new(80, 20);
+        term.feed_bytes(b"http://localhost:3000");
+        let mut interaction = ViewportInteractionState::default();
+        let mut draw = |events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 480.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        show_terminal_view(
+                            ctx,
+                            ui,
+                            &mut term,
+                            None,
+                            14.5,
+                            0.0,
+                            &mut interaction,
+                            true,
+                            0,
+                        );
+                    });
+                },
+            )
+        };
+        let pos = pos2(35.0, 25.0);
+        let mouse = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        draw(vec![egui::Event::PointerMoved(pos)]);
+        draw(vec![mouse(pos, true)]);
+        let click = draw(vec![mouse(pos, false)]);
+        let opened = |output: &egui::FullOutput| {
+            output
+                .platform_output
+                .commands
+                .iter()
+                .find_map(|cmd| match cmd {
+                    egui::OutputCommand::OpenUrl(url) => Some(url.url.clone()),
+                    _ => None,
+                })
+        };
+        assert_eq!(opened(&click).as_deref(), Some("http://localhost:3000"));
+        let end = pos2(140.0, 25.0);
+        draw(vec![mouse(pos, true)]);
+        draw(vec![egui::Event::PointerMoved(end)]);
+        let drag = draw(vec![mouse(end, false)]);
+        assert_eq!(opened(&drag), None);
+        assert!(term.selected_text().is_some_and(|text| !text.is_empty()));
+    }
+
+    #[test]
     fn screen_pos_accounts_for_pill_x_offset() {
         let metrics = GridMetrics {
             origin: pos2(10.0, 10.0),
@@ -590,5 +853,39 @@ mod tests {
         // Row 1 has 0px offset; clicking at x = 10 + 35 -> col 3
         let p1 = screen_pos_to_buffer_pos(pos2(45.0, 35.0), &metrics, &offsets);
         assert_eq!(p1, BufferPos { line: 6, col: 3 });
+    }
+
+    #[test]
+    fn trailing_selection_cols_covers_compacted_and_blank_rows() {
+        let sel = Some((
+            BufferPos { line: 10, col: 5 },
+            BufferPos { line: 12, col: 20 },
+        ));
+        // Line 10 has 30 cells out of 135 logical columns: trailing 30..=134 must highlight.
+        assert_eq!(trailing_selection_cols(10, 30, 135, sel), Some((30, 134)));
+        // Line 11 is an empty compacted row (0 cells, 135 logical_cols): full 0..=134 highlights.
+        assert_eq!(trailing_selection_cols(11, 0, 135, sel), Some((0, 134)));
+        // Line 12 ends at col 20 with 40 cells: no trailing cells past 40 are selected.
+        assert_eq!(trailing_selection_cols(12, 40, 135, sel), None);
+        // Line 12 ends at col 20 with 10 cells: trailing 10..=20 must highlight.
+        assert_eq!(trailing_selection_cols(12, 10, 135, sel), Some((10, 20)));
+        // Full-width live row (cell_count == logical_cols): no trailing span needed.
+        assert_eq!(trailing_selection_cols(11, 135, 135, sel), None);
+    }
+
+    #[test]
+    fn word_bounds_at_handles_compacted_row_boundaries() {
+        let cells: Vec<crate::types::Cell> = "hello world"
+            .chars()
+            .map(|ch| crate::types::Cell {
+                ch,
+                ..Default::default()
+            })
+            .collect();
+        assert_eq!(word_bounds_at(&cells, 1), Some((0, 4)));
+        assert_eq!(word_bounds_at(&cells, 8), Some((6, 10)));
+        // Column beyond compacted cells.len() is trailing whitespace, so no word.
+        assert_eq!(word_bounds_at(&cells, 11), None);
+        assert_eq!(word_bounds_at(&cells, 50), None);
     }
 }

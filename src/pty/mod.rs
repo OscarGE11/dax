@@ -19,8 +19,45 @@ use crate::types::ShellProfile;
 
 /// Maximum buffered PTY output bytes before draining oldest data (prevents unbounded growth).
 const MAX_PTY_BUFFER_BYTES: usize = 8 * 1024 * 1024;
+/// Capacity retained after an exceptional PTY burst is drained so steady traffic avoids reallocations.
+const PTY_BUFFER_RETAIN_CAP: usize = 256 * 1024;
+/// Capacity threshold above which a drained PTY buffer shrinks back to `PTY_BUFFER_RETAIN_CAP`.
+const PTY_BUFFER_SHRINK_THRESHOLD: usize = 1024 * 1024;
 /// Bounded queue capacity for asynchronous PTY stdin writes (prevents UI deadlocks on stalled PTY pipes).
 const PTY_WRITE_QUEUE_CAP: usize = 256;
+
+fn push_pty_bytes(buf: &mut VecDeque<u8>, data: &[u8]) {
+    buf.extend(data);
+    if buf.len() > MAX_PTY_BUFFER_BYTES {
+        let excess = buf.len() - MAX_PTY_BUFFER_BYTES;
+        buf.drain(..excess);
+    }
+}
+
+fn drain_pty_all(buf: &mut VecDeque<u8>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(buf.len());
+    let (a, b) = buf.as_slices();
+    out.extend_from_slice(a);
+    out.extend_from_slice(b);
+    buf.clear();
+    if buf.capacity() > PTY_BUFFER_SHRINK_THRESHOLD {
+        buf.shrink_to(PTY_BUFFER_RETAIN_CAP);
+    }
+    out
+}
+
+fn drain_pty_up_to(buf: &mut VecDeque<u8>, max_bytes: usize) -> (Vec<u8>, bool) {
+    if buf.is_empty() {
+        return (Vec::new(), false);
+    }
+    let limit = max_bytes.max(1);
+    if buf.len() <= limit {
+        (drain_pty_all(buf), false)
+    } else {
+        let chunk: Vec<u8> = buf.drain(..limit).collect();
+        (chunk, true)
+    }
+}
 
 /// Active PTY session backed by the native OS PTY (Windows ConPTY or Unix/Linux/macOS POSIX PTY via `portable-pty`).
 pub struct PtySession {
@@ -131,11 +168,7 @@ impl PtySession {
                         Ok(n) => {
                             {
                                 let mut guard = buf_clone.lock().unwrap_or_else(|e| e.into_inner());
-                                guard.extend(&chunk[..n]);
-                                if guard.len() > MAX_PTY_BUFFER_BYTES {
-                                    let excess = guard.len() - MAX_PTY_BUFFER_BYTES;
-                                    guard.drain(..excess);
-                                }
+                                push_pty_bytes(&mut guard, &chunk[..n]);
                             }
                             if !repaint_clone.swap(true, Ordering::AcqRel) {
                                 on_data();
@@ -193,34 +226,14 @@ impl PtySession {
     pub fn try_read_all(&self) -> Vec<u8> {
         let mut guard = self.buffer.lock().unwrap_or_else(|e| e.into_inner());
         self.repaint_queued.store(false, Ordering::Release);
-        let mut out = Vec::with_capacity(guard.len());
-        let (a, b) = guard.as_slices();
-        out.extend_from_slice(a);
-        out.extend_from_slice(b);
-        guard.clear();
-        out
+        drain_pty_all(&mut guard)
     }
 
     /// Non-blocking bounded drain of up to `max_bytes` from the PTY output buffer.
     /// Returns `(bytes, has_more)` so callers can keep frame times smooth under heavy bursts.
     pub fn try_read_up_to(&self, max_bytes: usize) -> (Vec<u8>, bool) {
         let mut guard = self.buffer.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.is_empty() {
-            self.repaint_queued.store(false, Ordering::Release);
-            return (Vec::new(), false);
-        }
-        let limit = max_bytes.max(1);
-        let (out, has_more) = if guard.len() <= limit {
-            let mut out = Vec::with_capacity(guard.len());
-            let (a, b) = guard.as_slices();
-            out.extend_from_slice(a);
-            out.extend_from_slice(b);
-            guard.clear();
-            (out, false)
-        } else {
-            let chunk: Vec<u8> = guard.drain(..limit).collect();
-            (chunk, true)
-        };
+        let (out, has_more) = drain_pty_up_to(&mut guard, max_bytes);
         self.repaint_queued.store(has_more, Ordering::Release);
         (out, has_more)
     }
@@ -839,5 +852,110 @@ mod tests {
             !process_tree::is_pid_alive(pid),
             "Grandchild process {pid} should be terminated when PtySession is killed"
         );
+    }
+
+    fn test_session_with_buffer() -> PtySession {
+        PtySession {
+            master: None,
+            write_tx: None,
+            child: None,
+            #[cfg(windows)]
+            job: None,
+            buffer: Arc::new(Mutex::new(VecDeque::new())),
+            repaint_queued: Arc::new(AtomicBool::new(false)),
+            alive: Arc::new(AtomicBool::new(false)),
+            reader_thread: None,
+            writer_thread: None,
+        }
+    }
+
+    #[test]
+    fn pty_try_read_all_releases_burst_capacity_without_thrashing_steady_traffic() {
+        let session = test_session_with_buffer();
+
+        // Steady traffic (256 KiB <= PTY_BUFFER_SHRINK_THRESHOLD): capacity is retained, not shrunk.
+        let steady = vec![b'a'; PTY_BUFFER_RETAIN_CAP];
+        {
+            let mut guard = session.buffer.lock().unwrap();
+            push_pty_bytes(&mut guard, &steady);
+        }
+        session.repaint_queued.store(true, Ordering::Release);
+        let steady_cap_before = session.buffer.lock().unwrap().capacity();
+        assert!(steady_cap_before <= PTY_BUFFER_SHRINK_THRESHOLD);
+        let drained = session.try_read_all();
+        assert_eq!(drained.len(), steady.len());
+        assert!(!session.repaint_queued.load(Ordering::Acquire));
+        assert_eq!(session.buffer.lock().unwrap().capacity(), steady_cap_before);
+
+        // Exceptional burst (2 MiB > PTY_BUFFER_SHRINK_THRESHOLD): shrinks when drained.
+        let burst = vec![b'b'; 2 * 1024 * 1024];
+        {
+            let mut guard = session.buffer.lock().unwrap();
+            push_pty_bytes(&mut guard, &burst);
+        }
+        session.repaint_queued.store(true, Ordering::Release);
+        let burst_cap = session.buffer.lock().unwrap().capacity();
+        assert!(burst_cap > PTY_BUFFER_SHRINK_THRESHOLD);
+
+        let drained = session.try_read_all();
+        assert_eq!(drained, burst);
+        assert!(!session.repaint_queued.load(Ordering::Acquire));
+        let cap_after = session.buffer.lock().unwrap().capacity();
+        assert!(
+            cap_after < burst_cap && cap_after <= PTY_BUFFER_SHRINK_THRESHOLD,
+            "expected burst capacity ({burst_cap}) to shrink below threshold, got {cap_after}"
+        );
+        assert!(cap_after >= PTY_BUFFER_RETAIN_CAP);
+    }
+
+    #[test]
+    fn pty_try_read_up_to_preserves_bounds_ordering_repaint_and_shrinks_on_drain() {
+        let session = test_session_with_buffer();
+
+        // Push > MAX_PTY_BUFFER_BYTES to verify oldest bytes are dropped while preserving order.
+        let first_half = vec![b'1'; MAX_PTY_BUFFER_BYTES];
+        let second_half: Vec<u8> = (0..(1024 * 1024 + 512 * 1024))
+            .map(|i| b'A' + (i % 26) as u8)
+            .collect();
+        {
+            let mut guard = session.buffer.lock().unwrap();
+            push_pty_bytes(&mut guard, &first_half);
+            push_pty_bytes(&mut guard, &second_half);
+            assert_eq!(guard.len(), MAX_PTY_BUFFER_BYTES);
+        }
+        session.repaint_queued.store(true, Ordering::Release);
+
+        let burst_cap = session.buffer.lock().unwrap().capacity();
+        assert!(burst_cap > PTY_BUFFER_SHRINK_THRESHOLD);
+
+        // Drain in bounded 1 MiB chunks: mid-burst keeps has_more=true, repaint_queued=true, no shrink.
+        let mut collected = Vec::with_capacity(MAX_PTY_BUFFER_BYTES);
+        let chunk_limit = 1024 * 1024;
+        loop {
+            let (chunk, has_more) = session.try_read_up_to(chunk_limit);
+            assert_eq!(session.repaint_queued.load(Ordering::Acquire), has_more);
+            collected.extend_from_slice(&chunk);
+            if has_more {
+                assert_eq!(
+                    session.buffer.lock().unwrap().capacity(),
+                    burst_cap,
+                    "must not shrink mid-burst"
+                );
+            } else {
+                break;
+            }
+        }
+
+        assert_eq!(collected.len(), MAX_PTY_BUFFER_BYTES);
+        assert_eq!(
+            &collected[MAX_PTY_BUFFER_BYTES - second_half.len()..],
+            second_half.as_slice()
+        );
+        let cap_after = session.buffer.lock().unwrap().capacity();
+        assert!(
+            cap_after < burst_cap && cap_after <= PTY_BUFFER_SHRINK_THRESHOLD,
+            "expected capacity ({burst_cap}) to shrink after final drain, got {cap_after}"
+        );
+        assert!(cap_after >= PTY_BUFFER_RETAIN_CAP);
     }
 }

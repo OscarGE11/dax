@@ -191,6 +191,7 @@ impl Default for Cell {
 pub struct TerminalRow {
     pub cells: Vec<Cell>,
     pub prompt: Option<Box<PromptInfo>>,
+    pub logical_cols: usize,
 }
 
 impl TerminalRow {
@@ -198,6 +199,7 @@ impl TerminalRow {
         Self {
             cells: vec![Cell::default(); cols],
             prompt: None,
+            logical_cols: cols,
         }
     }
 }

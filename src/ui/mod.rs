@@ -372,6 +372,7 @@ impl DaxApp {
     }
 
     fn open_markdown_tab(&mut self, ctx: &egui::Context, path: &Path) {
+        ensure_markdown_fonts(ctx);
         let now = ctx.input(|i| i.time);
         let canonical = resolve_safe_local_path(path).unwrap_or_else(|_| path.to_path_buf());
 
@@ -1736,20 +1737,130 @@ impl DaxApp {
     }
 }
 
-/// Load crisp OS system monospace, proportional, bold, and italic fonts with graceful fallback.
+const DEFERRED_FONTS_DATA_ID: &str = "dax_deferred_markdown_fonts";
+
+#[derive(Clone)]
+struct DeferredMarkdownFonts {
+    fonts: FontDefinitions,
+    ui_font_path: Option<PathBuf>,
+}
+
+#[cfg(windows)]
+fn win_fonts_dir() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+        .join("Fonts")
+}
+
+fn markdown_bold_candidates() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        let dir = win_fonts_dir();
+        ["segoeuib.ttf", "arialbd.ttf"]
+            .iter()
+            .map(|f| dir.join(f))
+            .collect()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        [
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+            "/System/Library/Fonts/SFNS.ttf",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        [
+            // DejaVu Sans Bold (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/DejaVuSans-Bold.ttf",
+            // Liberation Sans Bold (Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE)
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/truetype/LiberationSans-Bold.ttf",
+            // Noto Sans Bold (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
+            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/google-noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/truetype/NotoSans-Bold.ttf",
+            // Cantarell / Ubuntu Bold
+            "/usr/share/fonts/cantarell/Cantarell-Bold.otf",
+            "/usr/share/fonts/opentype/cantarell/Cantarell-Bold.otf",
+            "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect()
+    }
+}
+
+fn markdown_italic_candidates() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        let dir = win_fonts_dir();
+        ["segoeuii.ttf", "ariali.ttf"]
+            .iter()
+            .map(|f| dir.join(f))
+            .collect()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        [
+            "/System/Library/Fonts/Supplemental/Arial Italic.ttf",
+            "/System/Library/Fonts/SFNS.ttf",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        [
+            // DejaVu Sans Oblique (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans-Oblique.ttf",
+            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Oblique.ttf",
+            "/usr/share/fonts/truetype/DejaVuSans-Oblique.ttf",
+            // Liberation Sans Italic (Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE)
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+            "/usr/share/fonts/liberation-sans/LiberationSans-Italic.ttf",
+            "/usr/share/fonts/liberation/LiberationSans-Italic.ttf",
+            "/usr/share/fonts/truetype/LiberationSans-Italic.ttf",
+            // Noto Sans Italic (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
+            "/usr/share/fonts/truetype/noto/NotoSans-Italic.ttf",
+            "/usr/share/fonts/noto/NotoSans-Italic.ttf",
+            "/usr/share/fonts/google-noto/NotoSans-Italic.ttf",
+            "/usr/share/fonts/truetype/NotoSans-Italic.ttf",
+            // Ubuntu Italic
+            "/usr/share/fonts/truetype/ubuntu/Ubuntu-RI.ttf",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect()
+    }
+}
+
+/// Load crisp OS system monospace and proportional base fonts with graceful fallback.
+/// Markdown-only bold and italic font files are deferred until the first Markdown tab opens,
+/// while `dax_bold` and `dax_italic` families are pre-registered against proportional fallbacks
+/// so all `egui` font families resolve on the first frame.
 fn configure_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 
     #[cfg(windows)]
-    let win_fonts_dir = std::env::var_os("SystemRoot")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
-        .join("Fonts");
+    let win_dir = win_fonts_dir();
 
     #[cfg(windows)]
     let mono_candidates: Vec<PathBuf> = ["CascadiaMono.ttf", "CascadiaCode.ttf", "consola.ttf"]
         .iter()
-        .map(|f| win_fonts_dir.join(f))
+        .map(|f| win_dir.join(f))
         .collect();
     #[cfg(target_os = "macos")]
     let mono_candidates: &[&str] = &[
@@ -1797,14 +1908,17 @@ fn configure_fonts(ctx: &egui::Context) {
     }
 
     #[cfg(windows)]
-    let ui_candidates: Vec<PathBuf> = vec![win_fonts_dir.join("segoeui.ttf")];
+    let ui_candidates: Vec<PathBuf> = vec![win_dir.join("segoeui.ttf")];
     #[cfg(target_os = "macos")]
-    let ui_candidates: &[&str] = &[
+    let ui_candidates: Vec<PathBuf> = [
         "/System/Library/Fonts/SFNS.ttf",
         "/System/Library/Fonts/Supplemental/Arial.ttf",
-    ];
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let ui_candidates: &[&str] = &[
+    let ui_candidates: Vec<PathBuf> = [
         // DejaVu Sans (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/TTF/DejaVuSans.ttf",
@@ -1824,16 +1938,21 @@ fn configure_fonts(ctx: &egui::Context) {
         "/usr/share/fonts/cantarell/Cantarell-Regular.otf",
         "/usr/share/fonts/opentype/cantarell/Cantarell-Regular.otf",
         "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
-    ];
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
 
+    let mut ui_font_path: Option<PathBuf> = None;
     for path in ui_candidates {
-        if let Ok(bytes) = std::fs::read(path) {
+        if let Ok(bytes) = std::fs::read(&path) {
             fonts
                 .font_data
                 .insert("dax_ui".to_owned(), Arc::new(FontData::from_owned(bytes)));
             if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
                 family.insert(0, "dax_ui".to_owned());
             }
+            ui_font_path = Some(path);
             break;
         }
     }
@@ -1843,104 +1962,88 @@ fn configure_fonts(ctx: &egui::Context) {
         .get(&FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
-
-    // Bold proportional family for Markdown headings & **strong** spans
-    #[cfg(windows)]
-    let bold_candidates: Vec<PathBuf> = ["segoeuib.ttf", "arialbd.ttf"]
-        .iter()
-        .map(|f| win_fonts_dir.join(f))
-        .collect();
-    #[cfg(target_os = "macos")]
-    let bold_candidates: &[&str] = &[
-        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-        "/System/Library/Fonts/SFNS.ttf",
-    ];
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let bold_candidates: &[&str] = &[
-        // DejaVu Sans Bold (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/DejaVuSans-Bold.ttf",
-        // Liberation Sans Bold (Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE)
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
-        "/usr/share/fonts/truetype/LiberationSans-Bold.ttf",
-        // Noto Sans Bold (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
-        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
-        "/usr/share/fonts/noto/NotoSans-Bold.ttf",
-        "/usr/share/fonts/google-noto/NotoSans-Bold.ttf",
-        "/usr/share/fonts/truetype/NotoSans-Bold.ttf",
-        // Cantarell / Ubuntu Bold
-        "/usr/share/fonts/cantarell/Cantarell-Bold.otf",
-        "/usr/share/fonts/opentype/cantarell/Cantarell-Bold.otf",
-        "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
-    ];
-
-    let mut bold_chain = prop_fallbacks.clone();
-    for path in bold_candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts.font_data.insert(
-                "dax_ui_bold".to_owned(),
-                Arc::new(FontData::from_owned(bytes)),
-            );
-            bold_chain.insert(0, "dax_ui_bold".to_owned());
-            break;
-        }
-    }
     fonts
         .families
-        .insert(FontFamily::Name("dax_bold".into()), bold_chain);
-
-    // Italic proportional family for Markdown *emphasis* spans
-    #[cfg(windows)]
-    let italic_candidates: Vec<PathBuf> = ["segoeuii.ttf", "ariali.ttf"]
-        .iter()
-        .map(|f| win_fonts_dir.join(f))
-        .collect();
-    #[cfg(target_os = "macos")]
-    let italic_candidates: &[&str] = &[
-        "/System/Library/Fonts/Supplemental/Arial Italic.ttf",
-        "/System/Library/Fonts/SFNS.ttf",
-    ];
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let italic_candidates: &[&str] = &[
-        // DejaVu Sans Oblique (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans-Oblique.ttf",
-        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Oblique.ttf",
-        "/usr/share/fonts/truetype/DejaVuSans-Oblique.ttf",
-        // Liberation Sans Italic (Debian/Ubuntu, Fedora/RHEL, Arch, openSUSE)
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
-        "/usr/share/fonts/liberation-sans/LiberationSans-Italic.ttf",
-        "/usr/share/fonts/liberation/LiberationSans-Italic.ttf",
-        "/usr/share/fonts/truetype/LiberationSans-Italic.ttf",
-        // Noto Sans Italic (Debian/Ubuntu, Arch, Fedora/RHEL, openSUSE)
-        "/usr/share/fonts/truetype/noto/NotoSans-Italic.ttf",
-        "/usr/share/fonts/noto/NotoSans-Italic.ttf",
-        "/usr/share/fonts/google-noto/NotoSans-Italic.ttf",
-        "/usr/share/fonts/truetype/NotoSans-Italic.ttf",
-        // Ubuntu Italic
-        "/usr/share/fonts/truetype/ubuntu/Ubuntu-RI.ttf",
-    ];
-
-    let mut italic_chain = prop_fallbacks;
-    for path in italic_candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts.font_data.insert(
-                "dax_ui_italic".to_owned(),
-                Arc::new(FontData::from_owned(bytes)),
-            );
-            italic_chain.insert(0, "dax_ui_italic".to_owned());
-            break;
-        }
-    }
+        .insert(FontFamily::Name("dax_bold".into()), prop_fallbacks.clone());
     fonts
         .families
-        .insert(FontFamily::Name("dax_italic".into()), italic_chain);
+        .insert(FontFamily::Name("dax_italic".into()), prop_fallbacks);
 
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            Id::new(DEFERRED_FONTS_DATA_ID),
+            DeferredMarkdownFonts {
+                fonts: fonts.clone(),
+                ui_font_path,
+            },
+        );
+    });
     ctx.set_fonts(fonts);
+}
+
+/// Load a Markdown font variant (`dax_ui_bold` / `dax_ui_italic`), skipping disk reads
+/// when the winning candidate matches an already-loaded base font file.
+fn load_markdown_variant_font(
+    fonts: &mut FontDefinitions,
+    family_name: &str,
+    data_key: &str,
+    candidates: &[PathBuf],
+    reusable: &[(Option<&PathBuf>, &str)],
+) -> Option<PathBuf> {
+    let family_key = FontFamily::Name(family_name.into());
+    for path in candidates {
+        if let Some((_, existing_key)) = reusable
+            .iter()
+            .find(|(existing_path, _)| *existing_path == Some(path))
+        {
+            if let Some(chain) = fonts.families.get_mut(&family_key) {
+                if chain.first().map(String::as_str) != Some(*existing_key) {
+                    chain.insert(0, (*existing_key).to_owned());
+                }
+            }
+            return Some(path.clone());
+        }
+        if let Ok(bytes) = std::fs::read(path) {
+            fonts
+                .font_data
+                .insert(data_key.to_owned(), Arc::new(FontData::from_owned(bytes)));
+            if let Some(chain) = fonts.families.get_mut(&family_key) {
+                chain.insert(0, data_key.to_owned());
+            }
+            return Some(path.clone());
+        }
+    }
+    None
+}
+
+/// Lazily register bold and italic Markdown fonts once per `egui::Context`.
+fn ensure_markdown_fonts(ctx: &egui::Context) {
+    let Some(mut state) =
+        ctx.data_mut(|d| d.get_temp::<DeferredMarkdownFonts>(Id::new(DEFERRED_FONTS_DATA_ID)))
+    else {
+        return;
+    };
+    ctx.data_mut(|d| d.remove::<DeferredMarkdownFonts>(Id::new(DEFERRED_FONTS_DATA_ID)));
+
+    let bold_path = load_markdown_variant_font(
+        &mut state.fonts,
+        "dax_bold",
+        "dax_ui_bold",
+        &markdown_bold_candidates(),
+        &[(state.ui_font_path.as_ref(), "dax_ui")],
+    );
+    load_markdown_variant_font(
+        &mut state.fonts,
+        "dax_italic",
+        "dax_ui_italic",
+        &markdown_italic_candidates(),
+        &[
+            (state.ui_font_path.as_ref(), "dax_ui"),
+            (bold_path.as_ref(), "dax_ui_bold"),
+        ],
+    );
+
+    ctx.set_fonts(state.fonts);
 }
 
 fn configure_visuals(ctx: &egui::Context) {
@@ -2348,5 +2451,141 @@ mod tests {
         assert_eq!(emitted.text, "# Plan\n\nSend **this** fragment to `codex`.");
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn markdown_fonts_are_deferred_until_first_markdown_tab_and_families_resolve() {
+        let ctx = egui::Context::default();
+        configure_fonts(&ctx);
+
+        // Deferred state is present before opening any Markdown tab, and dax_bold/dax_italic
+        // already resolve cleanly via proportional fallbacks on the first frame.
+        let deferred = ctx
+            .data(|d| d.get_temp::<DeferredMarkdownFonts>(Id::new(DEFERRED_FONTS_DATA_ID)))
+            .expect("expected deferred font state after configure_fonts");
+        assert!(
+            !deferred.fonts.font_data.contains_key("dax_ui_bold"),
+            "bold font must not be loaded at startup"
+        );
+        assert!(
+            !deferred.fonts.font_data.contains_key("dax_ui_italic"),
+            "italic font must not be loaded at startup"
+        );
+        assert!(deferred
+            .fonts
+            .families
+            .contains_key(&FontFamily::Name("dax_bold".into())));
+        assert!(deferred
+            .fonts
+            .families
+            .contains_key(&FontFamily::Name("dax_italic".into())));
+
+        // First frame must resolve dax_bold and dax_italic without panicking.
+        let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 200.0));
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.fonts(|f| {
+                    assert!(
+                        f.families().contains(&FontFamily::Name("dax_bold".into())),
+                        "dax_bold family must resolve on first frame"
+                    );
+                    assert!(
+                        f.families()
+                            .contains(&FontFamily::Name("dax_italic".into())),
+                        "dax_italic family must resolve on first frame"
+                    );
+                });
+            },
+        );
+
+        let profile = ShellProfile {
+            kind: ShellKind::PowerShell,
+            name: "Test shell".to_owned(),
+            executable: String::new(),
+            args: Vec::new(),
+            available: false,
+        };
+        let mut app = DaxApp {
+            config: AppConfig::default(),
+            config_path: PathBuf::new(),
+            profiles: Vec::new(),
+            default_profile: profile,
+            tabs: Vec::new(),
+            active_tab: 0,
+            next_tab_id: 1,
+            font_size: DEFAULT_FONT_SIZE,
+            profile_menu_open: false,
+            settings_open: false,
+            settings_status: None,
+            terminal_keyboard_events: Vec::new(),
+            viewport_interaction: ViewportInteractionState::default(),
+            default_user: "test".to_owned(),
+            ipc: None,
+            git_lookup_tx: None,
+            git_lookup_rx: None,
+            md_loader: None,
+            proc_inspector: None,
+            last_proc_poll: 0.0,
+            pending_deliveries: Vec::new(),
+            agent_notice: None,
+            last_agent_event: None,
+            pending_reapers: Vec::new(),
+            #[cfg(not(target_os = "macos"))]
+            file_picker_rx: None,
+        };
+
+        let md_path = std::env::temp_dir().join("dax_deferred_fonts_test_nonexistent.md");
+        app.open_markdown_tab(&ctx, &md_path);
+        assert!(
+            ctx.data(|d| d.get_temp::<DeferredMarkdownFonts>(Id::new(DEFERRED_FONTS_DATA_ID)))
+                .is_none(),
+            "deferred font state must be consumed once on first Markdown tab"
+        );
+
+        // Opening a second Markdown tab is a no-op for font loading.
+        let md_path2 = std::env::temp_dir().join("dax_deferred_fonts_test_nonexistent_2.md");
+        app.open_markdown_tab(&ctx, &md_path2);
+        assert!(ctx
+            .data(|d| d.get_temp::<DeferredMarkdownFonts>(Id::new(DEFERRED_FONTS_DATA_ID)))
+            .is_none());
+    }
+
+    #[test]
+    fn load_markdown_variant_font_reuses_existing_base_font_without_duplicate_read() {
+        let mut fonts = FontDefinitions::default();
+        let prop = fonts
+            .families
+            .get(&FontFamily::Proportional)
+            .cloned()
+            .unwrap_or_default();
+        fonts
+            .families
+            .insert(FontFamily::Name("dax_bold".into()), prop);
+
+        let same_path = PathBuf::from("/virtual/nonexistent/SFNS.ttf");
+        let chosen = load_markdown_variant_font(
+            &mut fonts,
+            "dax_bold",
+            "dax_ui_bold",
+            std::slice::from_ref(&same_path),
+            &[(Some(&same_path), "dax_ui")],
+        );
+        assert_eq!(chosen.as_ref(), Some(&same_path));
+        assert!(
+            !fonts.font_data.contains_key("dax_ui_bold"),
+            "must not insert duplicate font data when reusing base font"
+        );
+        assert_eq!(
+            fonts
+                .families
+                .get(&FontFamily::Name("dax_bold".into()))
+                .and_then(|c| c.first())
+                .map(String::as_str),
+            Some("dax_ui")
+        );
     }
 }

@@ -120,10 +120,13 @@ impl TerminalCore {
         TerminalRow {
             cells: vec![self.blank_cell(); self.cols],
             prompt: None,
+            logical_cols: self.cols,
         }
     }
 
-    fn push_scrollback(&mut self, row: TerminalRow) {
+    /// Return the old full-width storage when a compact copy goes into history.
+    fn push_scrollback(&mut self, mut row: TerminalRow) -> Option<Vec<Cell>> {
+        let spare = compact_scrollback_row(&mut row);
         self.scrollback.push_back(row);
         if self.scrollback.len() > MAX_SCROLLBACK {
             self.scrollback.pop_front();
@@ -148,6 +151,7 @@ impl TerminalCore {
             // Keep viewport anchored to the lines the user is reading when new output arrives.
             self.scroll_offset = (self.scroll_offset + 1).min(self.scrollback.len());
         }
+        spare
     }
 
     fn scroll_up_region(&mut self, count: usize) {
@@ -161,10 +165,23 @@ impl TerminalCore {
 
         for _ in 0..n {
             let removed = self.screen.remove(self.scroll_top);
-            if full_primary_scroll {
-                self.push_scrollback(removed);
-            }
-            self.screen.insert(self.scroll_bottom, self.blank_row());
+            let spare = if full_primary_scroll {
+                self.push_scrollback(removed)
+            } else {
+                None
+            };
+            let blank = match spare {
+                Some(mut cells) => {
+                    cells.fill(self.blank_cell());
+                    TerminalRow {
+                        cells,
+                        prompt: None,
+                        logical_cols: self.cols,
+                    }
+                }
+                None => self.blank_row(),
+            };
+            self.screen.insert(self.scroll_bottom, blank);
         }
     }
 
@@ -255,6 +272,7 @@ impl TerminalCore {
             // Reconcile primary screen dimensions in case a resize happened while in alt-screen.
             for row in &mut backup.screen {
                 row.cells.resize(self.cols, Cell::default());
+                row.logical_cols = self.cols;
             }
             if backup.screen.len() < self.rows {
                 let add = self.rows - backup.screen.len();
@@ -310,6 +328,7 @@ impl TerminalCore {
 
         for row in &mut self.screen {
             row.cells.resize(new_cols, Cell::default());
+            row.logical_cols = new_cols;
         }
 
         if new_rows < self.rows {
@@ -354,6 +373,24 @@ impl TerminalCore {
             }
         }
     }
+}
+
+/// Selectively release trailing `Cell::default()` padding on a primary scrollback row
+/// while preserving logical width, styled blanks, and prompt metadata.
+/// Avoids reallocating nearly full rows where savings would be negligible.
+fn compact_scrollback_row(row: &mut TerminalRow) -> Option<Vec<Cell>> {
+    debug_assert_eq!(row.logical_cols, row.cells.len());
+    let trimmed_len = row
+        .cells
+        .iter()
+        .rposition(|c| *c != Cell::default())
+        .map_or(0, |idx| idx + 1);
+    let padding = row.cells.len() - trimmed_len;
+    if trimmed_len != 0 && (padding < 32 || padding * 4 < row.cells.len()) {
+        return None;
+    }
+    let compact = row.cells[..trimmed_len].to_vec();
+    Some(std::mem::replace(&mut row.cells, compact))
 }
 
 fn param_at(params: &Params, idx: usize) -> u16 {
@@ -1600,7 +1637,16 @@ mod tests {
         assert_eq!(term.rows(), 6);
         assert_eq!(term.visible_rows().len(), 6);
         assert_eq!(term.visible_rows()[0].cells.len(), 15);
+        assert_eq!(term.visible_rows()[0].logical_cols, 15);
         assert_eq!(row_text(term.visible_rows()[0]), "hello");
+
+        // Narrower resize while in alt-screen shrinks restored primary logical_cols too
+        term.feed_bytes(b"\x1b[?1049h");
+        term.resize(8, 3);
+        term.feed_bytes(b"\x1b[?1049l");
+        assert_eq!(term.cols(), 8);
+        assert_eq!(term.visible_rows()[0].cells.len(), 8);
+        assert_eq!(term.visible_rows()[0].logical_cols, 8);
     }
 
     #[test]
@@ -1692,5 +1738,99 @@ mod tests {
         term.feed_bytes(b"\r\nrow-6\r\nrow-7");
         assert_eq!(row_text(term.visible_rows()[0]), "row-1");
         assert_eq!(term.scroll_offset(), 4);
+    }
+
+    #[test]
+    fn recycled_row_resets_content_prompt_and_background() {
+        let mut term = TerminalState::new(120, 2);
+        term.feed_bytes(b"\x1b]9001;user=alice;cwd=/tmp;exit=0\x07old\r\nline");
+        let original = term.visible_rows()[0].cells.as_ptr();
+        term.feed_bytes(b"\x1b[44m\r\n");
+        let row = term.visible_rows()[1];
+        assert_eq!(row.cells.as_ptr(), original);
+        assert!(row.prompt.is_none());
+        assert_eq!(row.cells.len(), 120);
+        let blank = Cell {
+            bg: Some(theme::ANSI_16[4]),
+            ..Cell::default()
+        };
+        assert!(row.cells.iter().all(|cell| *cell == blank));
+    }
+
+    #[test]
+    fn selective_scrollback_compaction_shrinks_sparse_and_blank_rows_only() {
+        let mut term = TerminalState::new(135, 3);
+
+        // 1. Short line (30 chars in 135 cols) -> compacted
+        let short_line = "x".repeat(30);
+        // 2. Empty line -> compacted to capacity 0
+        // 3. Nearly full line (130 chars in 135 cols) -> NOT compacted (avoids costly shrink)
+        let nearly_full_line = "y".repeat(130);
+        // 4. Preserve all ten styled spaces after "hi".
+        term.feed_bytes(short_line.as_bytes());
+        term.feed_bytes(b"\r\n\r\n");
+        term.feed_bytes(nearly_full_line.as_bytes());
+        term.feed_bytes(b"\r\n");
+        term.feed_bytes(b"hi\x1b[44m");
+        term.feed_bytes(" ".repeat(10).as_bytes());
+        term.feed_bytes(b"\x1b[0m\r\n\r\n\r\n");
+
+        // Scroll up to inspect the first 4 pushed scrollback rows
+        term.scroll_up(term.max_scroll_offset());
+        let rows = term.visible_rows();
+        assert_eq!(rows[0].cells.len(), 30);
+        assert_eq!(rows[0].cells.capacity(), 30);
+        assert_eq!(rows[0].logical_cols, 135);
+        assert_eq!(row_text(rows[0]), short_line);
+
+        assert_eq!(rows[1].cells.len(), 0);
+        assert_eq!(rows[1].cells.capacity(), 0);
+        assert_eq!(rows[1].logical_cols, 135);
+
+        assert_eq!(rows[2].cells.len(), 135);
+        assert_eq!(rows[2].cells.capacity(), 135);
+        assert_eq!(rows[2].logical_cols, 135);
+        assert_eq!(row_text(rows[2]), nearly_full_line);
+
+        // Live screen rows remain full width (135 cells)
+        term.scroll_to_bottom();
+        for live in term.visible_rows() {
+            assert_eq!(live.cells.len(), 135);
+            assert_eq!(live.logical_cols, 135);
+        }
+
+        // Styled trailing blanks are preserved in scrollback
+        term.scroll_up(term.max_scroll_offset() - 3);
+        let styled_row = term.visible_rows()[0];
+        assert_eq!(styled_row.cells.len(), 12);
+        assert_eq!(styled_row.cells.capacity(), 12);
+        assert_eq!(styled_row.cells[11].bg, Some(theme::ANSI_16[4]));
+    }
+
+    #[test]
+    fn compacted_scrollback_preserves_prompt_selection_copy_and_resize() {
+        let mut term = TerminalState::new(120, 4);
+        // Resize to 135 cols (screen Vec capacity may grow to 240)
+        term.resize(135, 4);
+
+        // Attach OSC 9001 prompt metadata on row 0, then scroll it into scrollback
+        term.feed_bytes(
+            b"\x1b]9001;user=alice;cwd=/tmp/repo;branch=main;exit=0\x07$ echo ok\r\n\r\nnext\r\n1\r\n2\r\n3",
+        );
+
+        term.scroll_up(term.max_scroll_offset());
+        let rows = term.visible_rows();
+        let prompt_row = rows[0];
+        assert!(prompt_row.prompt.is_some());
+        assert_eq!(prompt_row.prompt.as_ref().unwrap().user, "alice");
+        assert_eq!(prompt_row.cells.capacity(), 9);
+        assert_eq!(prompt_row.logical_cols, 135);
+
+        // Selection spanning compacted prompt row, blank row (0 cells), and text row
+        term.set_selection(
+            BufferPos { line: 0, col: 2 },
+            BufferPos { line: 2, col: 10 },
+        );
+        assert_eq!(term.selected_text().as_deref(), Some("echo ok\n\nnext"));
     }
 }
