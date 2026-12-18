@@ -1,102 +1,75 @@
-# daX — Fast Native Rust Terminal for Windows, macOS & Linux
+# <img src="assets/app_icon.png" width="36" height="36" align="absmiddle" alt=""> daX
 
-[Official daX website](https://dax-terminal.pages.dev/) · [Changelog](CHANGELOG.md) · [Security Policy](SECURITY.md) · [MIT License](LICENSE)
+A native Rust terminal with a Git prompt and Markdown tabs for Windows, macOS and Linux.
 
-**daX** (*dash + X*) is a lightweight, fast native Rust terminal emulator for **Windows**, **macOS (Apple Silicon)**, and **Linux (x86_64, Wayland & X11)** with:
-- Built-in Powerline pill prompt (**CWD** + optional **Git branch** / exit status chevron) rendered natively on the GPU — **no OhMyPosh, OhMyZsh, or Nerd Fonts required**.
-- Dark borderless rounded window with integrated tab bar (`+`, shell profile selector `v`, Settings gear, window controls).
-- Built-in **read-only Markdown Viewer** (Warp-inspired dark editorial preview):
-  - Renders GitHub-Flavored Markdown (headings, tables, task lists, blockquotes, fenced code blocks with pure-Rust One Dark syntax highlighting & Copy button, local images, internal `#anchor` & relative `.md` links).
-  - Collapsible **Outline (TOC)** sidebar, inline **Find** (`Ctrl+F` / `Cmd+F`), live **auto-reload** on file changes, read-only **Raw** toggle, and one-click **Open terminal here** (`>_ Term`).
-  - Open files via **double-click** (OS `.md`/`.markdown` viewer association), **CLI** (`dax README.md`), **Drag & Drop**, or **native file picker** (`Ctrl+O` / `Cmd+O`), automatically opening as a new tab in your existing daX window.
-- Built-in **Settings** window (`Cmd+,` on macOS, `Ctrl+,` on Windows & Linux) to choose and persist your default shell in `settings.toml`.
-- **Open folders directly in daX**:
-  - **macOS Finder:** right-click any folder → *Services → New daX Tab at Folder* (enable in *System Settings → Keyboard → Keyboard Shortcuts → Services → Files and Folders* if unchecked), drag a folder onto `daX.app`, or run `open -a daX /path/to/folder`.
-  - **Windows Explorer:** right-click any folder or folder background → **Open in daX** (registered per-user by the installer, no admin privileges required).
-  - **Linux Desktop:** FreeDesktop `.desktop` integration associates Markdown files (`text/markdown`) and folders (`inode/directory`), with a **New Window** launcher action and `StartupWMClass=com.oscarge11.dax`.
-  - **CLI:** run `dax /path/to/folder` (or `dax .` / `dax --cwd /path/to/folder`) to open a new terminal tab in your running daX window (`--new-window` to launch a separate window).
-- Out-of-the-box shells:
-  - **macOS & Linux:** **Bash**, **Zsh**, and **Fish** via native POSIX PTY (automatically respects `$SHELL`, configurable default in Settings).
-  - **Windows:** **Git Bash**, **PowerShell**, and **CMD** via Windows ConPTY (configurable default).
-- Native shortcuts:
-  - **macOS:** `Cmd+C` / `Cmd+V`, `Cmd+T` / `Cmd+W`, `Cmd+O` (Open Markdown), `Cmd+F` (Find in Markdown), `Cmd+,` (Settings), `Cmd+Shift+[` / `Cmd+Shift+]`, `Cmd+` / `Cmd-` / `Cmd+0` (`Ctrl+C` always sends `SIGINT`).
-  - **Windows & Linux:** `Ctrl+Shift+C` / `Ctrl+Shift+V`, `Ctrl+Shift+T` / `Ctrl+Shift+W`, `Ctrl+O` (Open Markdown), `Ctrl+F` (Find in Markdown), `Ctrl+,` (Settings), `Ctrl+Tab`, `Ctrl+` / `Ctrl-` / `Ctrl+0`.
+[![Download daX](https://img.shields.io/badge/Download_daX-b3400d?style=flat-square&logo=github&logoColor=white)](https://github.com/OscarGE11/dax/releases/latest) &nbsp; [Installation guide](docs/installation.md)
 
-## Security Design
-- **Safe Rust core (`#![deny(unsafe_code)]`)** — safe Rust across the core terminal, VT parser, Markdown viewer, and UI, with a single isolated Objective-C FFI bridge on macOS (`src/macos_open.rs`) for Finder `application:openURLs:`. Zero network access, zero telemetry, and no admin privileges required.
-- **No OSC 52 clipboard access** — terminal output cannot read or overwrite your system clipboard.
-- **Paste protection** — supports DEC Bracketed Paste Mode (`?2004h`/`?2004l`) and strips unexpected C0/C1 control sequences (including `ESC`) from pasted text to defend against pastejacking.
-- **Local-only Git inspection** — blocks UNC/SMB (`\\server\share`), verbatim (`\\?\`), and device (`\\.\`) paths and bounds `.git` reads to 4 KB.
-- **Hardened shell discovery & private hook scripts** — prefers standard system/Homebrew/Program Files locations, ignores relative `PATH` entries, and writes shell hooks with `0700`/`0600` permissions on macOS/Unix.
-- **Locked & audited builds** — `Cargo.lock` is tracked and builds use `--locked`; CI runs `cargo test`, `cargo clippy`, `cargo audit` (RustSec), and `cargo deny`, and GitHub Releases publish CycloneDX SBOMs, `SHA256SUMS.txt`, and GitHub Artifact Attestations.
+![daX running cargo test in PowerShell with the current folder and Git branch in the prompt](docs/images/terminal.png)
 
-See [SECURITY.md](SECURITY.md) for supported versions and how to report vulnerabilities privately.
+## Install daX
 
-## Download & Install
+| Platform | Package | Shells |
+| :--- | :--- | :--- |
+| [Windows](docs/installation.md#windows) · x86_64 | `.exe` installer | PowerShell, Git Bash, CMD |
+| [macOS](docs/installation.md#macos) · Apple Silicon | `.dmg` | Zsh, Bash, Fish |
+| [Linux](docs/installation.md#linux) · x86_64 | `.deb` or `.tar.gz` | Bash, Zsh, Fish |
 
-> **Windows SmartScreen & macOS Gatekeeper notice:** Official GitHub Release binaries are not yet signed with a paid Windows Authenticode certificate or notarized with an Apple Developer ID. Because of this, Windows SmartScreen or macOS Gatekeeper may display a warning on first launch. Do **not** disable SmartScreen, Gatekeeper, antivirus, or quarantine globally. Instead, verify downloads against `SHA256SUMS.txt` and GitHub build provenance attestations (`gh attestation verify <installer> --repo OscarGE11/dax`), or build directly from source below.
+> [!IMPORTANT]
+> SmartScreen or Gatekeeper may warn on first launch. [Verify the checksum and build provenance](docs/installation.md) before opening the installer.
 
-### macOS (Apple Silicon — M1/M2/M3/M4)
-1. Download `daX-<version>-macos-arm64.dmg` and `SHA256SUMS.txt` from the latest **GitHub Release**.
-2. Verify the SHA-256 checksum and build provenance attestation:
-   ```zsh
-   shasum -a 256 daX-*-macos-arm64.dmg
-   cat SHA256SUMS.txt
-   gh attestation verify daX-*-macos-arm64.dmg --repo OscarGE11/dax
-   ```
-3. Open the `.dmg` and drag **daX.app** into **Applications** (no admin password needed). If Gatekeeper prompts on first launch, you can review and allow `daX.app` individually in *System Settings → Privacy & Security*, or compile locally from source.
+Choose a shell from the tab bar or set a default in **Settings**. The prompt shows your folder, Git branch and exit status without extra themes or fonts.
 
-### Windows (x86_64)
-1. Download `daX-<version>-windows-x86_64-setup.exe` and `SHA256SUMS.txt` from the latest **GitHub Release**.
-2. Verify the SHA-256 checksum and build provenance attestation in PowerShell:
-   ```powershell
-   (Get-FileHash .\daX-*-windows-x86_64-setup.exe -Algorithm SHA256).Hash.ToLower()
-   Get-Content .\SHA256SUMS.txt
-   gh attestation verify .\daX-*-windows-x86_64-setup.exe --repo OscarGE11/dax
-   ```
-3. Run the setup wizard (installs per-user into `%LOCALAPPDATA%\Programs\daX`, no admin rights required).
+## Open a project and its README
 
-### Linux (x86_64 — Wayland & X11)
-1. Download either `daX-<version>-linux-x86_64.deb` (Debian/Ubuntu/Mint/Pop!_OS) or `daX-<version>-linux-x86_64.tar.gz` (compatible glibc-based distributions) together with `SHA256SUMS.txt` from a GitHub Release that includes Linux packages.
-2. Verify the SHA-256 checksum and build provenance attestation:
-   ```bash
-   sha256sum -c SHA256SUMS.txt --ignore-missing
-   gh attestation verify daX-*-linux-x86_64.deb --repo OscarGE11/dax
-   # or: gh attestation verify daX-*-linux-x86_64.tar.gz --repo OscarGE11/dax
-   ```
-3. Install:
-   - **Debian / Ubuntu (`.deb`):**
-     ```bash
-     sudo apt install ./daX-*-linux-x86_64.deb
-     ```
-   - **Portable archive (`.tar.gz`, per-user, no `sudo` required):**
-     ```bash
-     tar -xzf daX-*-linux-x86_64.tar.gz
-     cd daX-*-linux-x86_64
-     ./install.sh
-     ```
-   - *(Optional)* On non-composited X11 window managers (such as `i3` or `dwm` without a compositor), launch with `DAX_OPAQUE=1 dax` for an opaque rectangular window.
+With `dax` on your PATH, run this from your project folder to open both tabs.
 
-## Build from Source (Windows, macOS, or Linux)
-
-### Prerequisites
-- **Rust stable toolchain** (`rustup` / `cargo`)
-- **Windows:** Visual Studio Build Tools (MSVC C++ workload)
-- **macOS:** Xcode Command Line Tools (`xcode-select --install`)
-- **Linux (Debian/Ubuntu example):**
-  ```bash
-  sudo apt-get install pkg-config libxkbcommon-dev libwayland-dev libx11-dev libegl-dev libgl-dev
-  ```
-
-### Build
-```bash
-git clone https://github.com/OscarGE11/dax.git
-cd dax
-cargo build --release --locked
+```sh
+dax . README.md
 ```
-The compiled binary will be at `target/release/dax` (or `target\release\dax.exe` on Windows). On Linux you can also run `bash packaging/linux/install.sh` to install the binary, icon, and `.desktop` entry per-user into `~/.local`.
 
-## Project Links & License
-- **Changelog:** [CHANGELOG.md](CHANGELOG.md)
-- **Security Policy:** [SECURITY.md](SECURITY.md)
-- **License:** [MIT License](LICENSE)
+![daX previewing the Orbit README with an outline, syntax highlighting and a Copy button](docs/images/markdown.png)
+
+The read-only preview updates when you save the file. Use **Outline** to jump between headings, **Copy** to copy a code block or **Raw** to read the source.
+
+Select **>_ Term** to open a terminal in the file’s folder.
+
+<details>
+<summary><strong>Keyboard shortcuts</strong></summary>
+
+| Action | Windows & Linux | macOS |
+| :--- | :--- | :--- |
+| New / close tab | <kbd>Ctrl+Shift+T</kbd> / <kbd>Ctrl+Shift+W</kbd> | <kbd>Cmd+T</kbd> / <kbd>Cmd+W</kbd> |
+| Next tab | <kbd>Ctrl+Tab</kbd> | <kbd>Cmd+Shift+]</kbd> |
+| Copy / paste | <kbd>Ctrl+Shift+C</kbd> / <kbd>Ctrl+Shift+V</kbd> | <kbd>Cmd+C</kbd> / <kbd>Cmd+V</kbd> |
+| Open Markdown | <kbd>Ctrl+O</kbd> | <kbd>Cmd+O</kbd> |
+| Find in Markdown | <kbd>Ctrl+F</kbd> | <kbd>Cmd+F</kbd> |
+| Settings | <kbd>Ctrl+,</kbd> | <kbd>Cmd+,</kbd> |
+| Zoom in / out / reset | <kbd>Ctrl++</kbd> / <kbd>Ctrl+-</kbd> / <kbd>Ctrl+0</kbd> | <kbd>Cmd++</kbd> / <kbd>Cmd+-</kbd> / <kbd>Cmd+0</kbd> |
+
+</details>
+
+<details>
+<summary><strong>Open a folder from your desktop</strong></summary>
+
+- **Windows** — Right-click a folder or its background in Explorer and choose **Open in daX**.
+- **macOS** — In Finder, choose **Services → New daX Tab at Folder** or drag the folder onto daX.
+- **Linux** — In your file manager, select a folder and choose **Open With → daX**.
+
+Run `dax --new-window .` to open a separate window.
+
+</details>
+
+<details>
+<summary><strong>Privacy and security</strong></summary>
+
+- daX runs locally without telemetry.
+- The terminal blocks OSC 52 clipboard access and filters control characters from pasted text.
+- The Git prompt reads local metadata only. It rejects network paths and limits reads to 4 KB.
+
+[Report a vulnerability privately](SECURITY.md)
+
+</details>
+
+---
+
+[Website](https://dax-terminal.pages.dev/) · [Changelog](CHANGELOG.md) · [Build from source](docs/installation.md#build-from-source) · [Security](SECURITY.md) · [MIT license](LICENSE)
